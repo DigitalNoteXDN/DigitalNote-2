@@ -472,7 +472,11 @@ void VRX_ThreadCurve(const CBlockIndex* pindexLast, bool fProofOfStake, int64_t 
 			difType = "PoW";
 		}
 		
-		if(fDebug)
+		// v2.0.0.9 rc12: only under -debug=retarget.  It was "if(fDebug)",
+		// true for ANY -debug category, and the staker runs this on every
+		// stake attempt, so e.g. debug=masternode grew a staker's debug.log
+		// to gigabytes.  The debug* globals it sets are used only inside it.
+		if(LogAcceptCategory("retarget"))
 		{
 			VRXswngdebug();
 		}
@@ -682,8 +686,8 @@ unsigned int VRX_Retarget(const CBlockIndex* pindexLast, bool fProofOfStake, int
 	oldBN = bnOld.GetCompact();
 	newBN = bnNew.GetCompact();
 
-	// Debug print toggle
-	if(fDebug)
+	// Debug print toggle (v2.0.0.9 rc12: -debug=retarget only, see VRXswngdebug above)
+	if(LogAcceptCategory("retarget"))
 	{
 		VRXdebug();
 	}
@@ -706,8 +710,8 @@ unsigned int VRX_Retarget(const CBlockIndex* pindexLast, bool fProofOfStake, int
 unsigned int GetNextTargetRequired(const CBlockIndex* pindexLast, bool fProofOfStake, int64_t nNewBlockTime)
 {
 	// Retarget using Terminal-Velocity
-	// debug info for testing
-	if(fDebug)
+	// debug info for testing (v2.0.0.9 rc12: -debug=retarget only)
+	if(LogAcceptCategory("retarget"))
 	{
 		GNTdebug();
 	}
