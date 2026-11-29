@@ -3743,14 +3743,25 @@ bool CWallet::CreateTransaction(CScript scriptPubKey, int64_t nValue, std::strin
 
 	if (sNarr.length() > 0)
 	{
-		std::vector<uint8_t> vNarr(sNarr.c_str(), sNarr.c_str() + sNarr.length());
-		std::vector<uint8_t> vNDesc;
+		// v2.0.0.9 rc12 (TAG_TEST T6): ONE data push, "np" + text.
+		//
+		// This was  OP_RETURN "np" OP_RETURN <text>.  That form matches no
+		// Solver template (only OP_RETURN and OP_RETURN <one push> are data
+		// outputs, script.cpp), so CreateTransaction below refused it ("Invalid
+		// scriptPubKey") and no narration could be sent, and IsStandardTx would
+		// have refused to relay it on mainnet anyway.  One push of at most
+		// 2 + 24 bytes is a standard data output (MAX_OP_RETURN_RELAY 40) on
+		// every version, so older nodes relay and stake it; their reader sees
+		// "np" with no second OP_RETURN and just skips the narration.
+		// FindStealthTransactions reads both forms.
+		std::vector<uint8_t> vNarr;
 
-		vNDesc.resize(2);
-		vNDesc[0] = 'n';
-		vNDesc[1] = 'p';
+		vNarr.reserve(2 + sNarr.length());
+		vNarr.push_back('n');
+		vNarr.push_back('p');
+		vNarr.insert(vNarr.end(), sNarr.begin(), sNarr.end());
 
-		CScript scriptN = CScript() << OP_RETURN << vNDesc << OP_RETURN << vNarr;
+		CScript scriptN = CScript() << OP_RETURN << vNarr;
 
 		vecSend.push_back(std::make_pair(scriptN, 0));
 	}
@@ -5195,7 +5206,17 @@ bool CWallet::FindStealthTransactions(const CTransaction& tx, mapValue_t& mapNar
 				&& vchEphemPK[0] == 'n'
 				&& vchEphemPK[1] == 'p')
 			{
-				if (txout.scriptPubKey.GetOp(itTxA, opCode, vchENarr)
+				if (vchEphemPK.size() > 2)
+				{
+					// v2.0.0.9 rc12 (T6): the one-push form, OP_RETURN <"np" + text>
+					// (see CreateTransaction).  The old form below has exactly "np"
+					// in this push, so the two cannot be confused.
+					std::string sNarr = std::string(vchEphemPK.begin() + 2, vchEphemPK.end());
+
+					snprintf(cbuf, sizeof(cbuf), "n_%d", nOutputIdOuter-1); // plaintext narration always matches preceding value output
+					mapNarr[cbuf] = sNarr;
+				}
+				else if (txout.scriptPubKey.GetOp(itTxA, opCode, vchENarr)
 					&& opCode == OP_RETURN
 					&& txout.scriptPubKey.GetOp(itTxA, opCode, vchENarr)
 					&& vchENarr.size() > 0)

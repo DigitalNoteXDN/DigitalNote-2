@@ -626,7 +626,8 @@ json_spirit::Value sendtoaddress(const json_spirit::Array& params, bool fHelp)
 			"                             to which you're sending the transaction. This is not part of the \n"
 			"                             transaction, just kept in your wallet.\n"
 			"5. \"narration\"   (string, optional) Up to 24 characters stored IN the transaction on the chain,\n"
-			"                             where anyone can read it. \"\" for none.\n"
+			"                             where anyone can read it. Shown by v2.0.0.9 and later wallets.\n"
+			"                             Not supported when sending to a stealth address. \"\" for none.\n"
 			"6. \"changeaddress\" (string, optional) Send the change to this address instead of a new key.\n"
 			"                             It must be an address of this wallet that the wallet can spend from\n"
 			"                             (not watch-only, not a script or stealth address). Sending change back\n"
@@ -1224,7 +1225,7 @@ json_spirit::Value sendfrom(const json_spirit::Array& params, bool fHelp)
 			"                                     to which you're sending the transaction. This is not part of the transaction, \n"
 			"                                     it is just kept in your wallet.\n"
 			"7. \"narration\"         (string, optional) Up to 24 characters stored IN the transaction on the chain,\n"
-			"                                     where anyone can read it. \"\" for none.\n"
+			"                                     where anyone can read it. Shown by v2.0.0.9 and later wallets. \"\" for none.\n"
 			"8. \"changeaddress\"     (string, optional) Send the change to this address instead of a new key.\n"
 			"                                     It must be an address of this wallet that the wallet can spend from\n"
 			"                                     (not watch-only, not a script or stealth address). Sending change back\n"
@@ -3237,7 +3238,8 @@ json_spirit::Value sendtostealthaddress(const json_spirit::Array& params, bool f
 	{
 		throw std::runtime_error(
 			"sendtostealthaddress <stealth_address> <amount> [comment] [comment-to] [narration]\n"
-			"<amount> is a real and is rounded to the nearest 0.000001"
+			"<amount> is a real and is rounded to the nearest 0.000001\n"
+			"[narration] must be empty: narrations are not supported on stealth sends.\n"
 			+ HelpRequiringPassphrase()
 		);
 	}
@@ -3256,9 +3258,15 @@ json_spirit::Value sendtostealthaddress(const json_spirit::Array& params, bool f
 		sNarr = params[4].get_str();
 	}
 
-	if (sNarr.length() > 24)
+	// v2.0.0.9 rc12 (TAG_TEST T6): a stealth send's data output is already
+	// OP_RETURN <33-byte key>; a narration made it OP_RETURN <key> OP_RETURN
+	// <text>, which CreateTransaction refuses ("Failed to Create transaction")
+	// and mainnet would not relay.  33 + text does not fit one standard data
+	// push (MAX_OP_RETURN_RELAY 40), and changing the key output would break
+	// older wallets' stealth detection, so refuse it up front with a clear error.
+	if (!sNarr.empty())
 	{
-		throw std::runtime_error("Narration must be 24 characters or less.");
+		throw JSONRPCError(RPC_INVALID_PARAMETER, "Narrations are not supported on stealth sends; pass \"\" or leave it out.");
 	}
 
 	CStealthAddress sxAddr;
