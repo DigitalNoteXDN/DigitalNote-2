@@ -1102,9 +1102,12 @@ bool AcceptToMemoryPool(CTxMemPool& pool, CTransaction &tx, bool fLimitFree,
 		unsigned int nSigOps = GetLegacySigOpCount(tx);
 		nSigOps += GetP2SHSigOpCount(tx, mapInputs);
 		
-		if (nSigOps > MAX_TX_SIGOPS)
+		// v2.0.0.9 rc12: per-tx sigop limit no higher than a fifth of the smallest block sigop limit (MIN_BLOCK_SIZE/50)
+		const unsigned int nMaxTxSigOps = std::min(MAX_TX_SIGOPS, MIN_BLOCK_SIZE / 50 / 5);
+		
+		if (nSigOps > nMaxTxSigOps)
 		{
-			return tx.DoS(0,error("AcceptToMemoryPool : too many sigops %s, %d > %d", hash.ToString(), nSigOps, MAX_TX_SIGOPS));
+			return tx.DoS(0,error("AcceptToMemoryPool : too many sigops %s, %d > %d", hash.ToString(), nSigOps, nMaxTxSigOps));
 		}
 		
 		int64_t nFees = tx.GetValueMapIn(mapInputs)-tx.GetValueOut();
@@ -1298,9 +1301,12 @@ bool AcceptableInputs(CTxMemPool& pool, const CTransaction &txo, bool fLimitFree
 		unsigned int nSigOps = GetLegacySigOpCount(tx);
 		nSigOps += GetP2SHSigOpCount(tx, mapInputs);
 		
-		if (nSigOps > MAX_TX_SIGOPS)
+		// v2.0.0.9 rc12: per-tx sigop limit no higher than a fifth of the smallest block sigop limit (MIN_BLOCK_SIZE/50)
+		const unsigned int nMaxTxSigOps = std::min(MAX_TX_SIGOPS, MIN_BLOCK_SIZE / 50 / 5);
+		
+		if (nSigOps > nMaxTxSigOps)
 		{
-			return tx.DoS(0,error("AcceptableInputs : too many sigops %s, %d > %d", hash.ToString(), nSigOps, MAX_TX_SIGOPS));
+			return tx.DoS(0,error("AcceptableInputs : too many sigops %s, %d > %d", hash.ToString(), nSigOps, nMaxTxSigOps));
 		}
 		
 		int64_t nFees = tx.GetValueMapIn(mapInputs)-tx.GetValueOut();
@@ -1451,7 +1457,8 @@ int GetIXConfirmations(uint256 nTXHash)
 }
 
 // Return transaction in tx, and if it was found inside a block, its hash is placed in hashBlock
-bool GetTransaction(const uint256 &hash, CTransaction &tx, uint256 &hashBlock)
+// v2.0.0.9 rc12: side-chain blocks are searched only when fSearchSideChains is true
+bool GetTransaction(const uint256 &hash, CTransaction &tx, uint256 &hashBlock, bool fSearchSideChains)
 {
 	{
 		LOCK(cs_main);
@@ -1473,6 +1480,11 @@ bool GetTransaction(const uint256 &hash, CTransaction &tx, uint256 &hashBlock)
 			}
 			
 			return true;
+		}
+		
+		if (!fSearchSideChains)
+		{
+			return false;
 		}
 		
 		// look for transaction in disconnected blocks to find orphaned CoinBase and CoinStake transactions
@@ -3046,6 +3058,17 @@ bool static ProcessMessage(CNode* pfrom, std::string strCommand, CDataStream& vR
 		if (!vRecv.empty())
 		{
 			vRecv >> pfrom->strSubVer;
+			
+			// v2.0.0.9 rc12: a subversion longer than MAX_SUBVERSION_LENGTH closes the connection
+			if (pfrom->strSubVer.size() > MAX_SUBVERSION_LENGTH)
+			{
+				LogPrint("net", "peer %s sent a subversion of %u bytes (limit %u); disconnecting\n", pfrom->addr.ToString(), pfrom->strSubVer.size(), MAX_SUBVERSION_LENGTH);
+				
+				pfrom->fDisconnect = true;
+				
+				return true;
+			}
+			
 			pfrom->cleanSubVer = SanitizeString(pfrom->strSubVer);
 		}
 		
@@ -3837,7 +3860,7 @@ bool static ProcessMessage(CNode* pfrom, std::string strCommand, CDataStream& vR
 				"net",
 				"pong %s %s: %s, %x expected, %x received, %zu bytes\n",
 				pfrom->addr.ToString(),
-				pfrom->strSubVer,
+				pfrom->cleanSubVer,
 				sProblem,
 				pfrom->nPingNonceSent,
 				nonce,

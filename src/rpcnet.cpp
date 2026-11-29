@@ -120,7 +120,7 @@ json_spirit::Value getpeerinfo(const json_spirit::Array& params, bool fHelp)
 		}
 		
 		obj.push_back(json_spirit::Pair("version", stats.nVersion));
-		obj.push_back(json_spirit::Pair("subver", stats.strSubVer));
+		obj.push_back(json_spirit::Pair("subver", stats.cleanSubVer));
 		obj.push_back(json_spirit::Pair("inbound", stats.fInbound));
 		obj.push_back(json_spirit::Pair("startingheight", stats.nStartingHeight));
 		

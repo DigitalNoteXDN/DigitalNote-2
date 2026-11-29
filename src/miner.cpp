@@ -218,6 +218,12 @@ CBlock* CreateNewBlock(CReserveKey& reservekey, bool fProofOfStake, int64_t* pFe
 	unsigned int nBlockMaxSize = GetArg("-blockmaxsize", MAX_BLOCK_SIZE_GEN/2);
 	// Limit to betweeen 1K and MAX_BLOCK_SIZE-1K for sanity:
 	nBlockMaxSize = std::max((unsigned int)1000, std::min((unsigned int)(MAX_BLOCK_SIZE-1000), nBlockMaxSize));
+	// v2.0.0.9 rc12: built blocks use at most half of the smallest block limits (MIN_BLOCK_SIZE
+	// and MIN_BLOCK_SIZE/50 sigops), leaving room for the coinbase and coinstake.
+	// -blockmaxsize can lower the size cap but not raise it.
+	const unsigned int nBlockMaxSizeCap = MIN_BLOCK_SIZE / 2;
+	const unsigned int nBlockMaxSigOps = std::min(MAX_BLOCK_SIGOPS, MIN_BLOCK_SIZE / 50 / 2);
+	nBlockMaxSize = std::min(nBlockMaxSizeCap, nBlockMaxSize);
 
 	// How much of the block should be dedicated to high-priority transactions,
 	// included regardless of the fees they pay
@@ -387,7 +393,7 @@ CBlock* CreateNewBlock(CReserveKey& reservekey, bool fProofOfStake, int64_t* pFe
 			
 			// Legacy limits on sigOps:
 			unsigned int nTxSigOps = GetLegacySigOpCount(tx);
-			if (nBlockSigOps + nTxSigOps >= MAX_BLOCK_SIGOPS)
+			if (nBlockSigOps + nTxSigOps >= nBlockMaxSigOps)
 			{
 				continue;
 			}
@@ -429,7 +435,7 @@ CBlock* CreateNewBlock(CReserveKey& reservekey, bool fProofOfStake, int64_t* pFe
 
 			nTxSigOps += GetP2SHSigOpCount(tx, mapInputs);
 			
-			if (nBlockSigOps + nTxSigOps >= MAX_BLOCK_SIGOPS)
+			if (nBlockSigOps + nTxSigOps >= nBlockMaxSigOps)
 			{
 				continue;
 			}
