@@ -1428,6 +1428,9 @@ bool CWallet::Unlock(const SecureString& strWalletPassphrase, bool anonymizeOnly
 bool CWallet::ChangeWalletPassphrase(const SecureString& strOldWalletPassphrase, const SecureString& strNewWalletPassphrase)
 {
 	bool fWasLocked = IsLocked();
+	// v2.0.0.9 rc12: Lock() below clears the staking-only flag; remember it so a
+	// staking-only unlock is still staking-only afterwards
+	bool fWasStakingOnly = !fWasLocked && fWalletUnlockStakingOnly;
 
 	SecureString strOldWalletPassphraseFinal;
 	strOldWalletPassphraseFinal = strOldWalletPassphrase;
@@ -1459,6 +1462,9 @@ bool CWallet::ChangeWalletPassphrase(const SecureString& strOldWalletPassphrase,
 			
 			if (CCryptoKeyStore::Unlock(vMasterKey) && UnlockStealthAddresses(vMasterKey))
 			{
+				// v2.0.0.9 rc12: restore the staking-only flag right after the re-unlock
+				fWalletUnlockStakingOnly = fWasStakingOnly;
+
 				int64_t nStartTime = GetTimeMillis();
 				crypter.SetKeyFromPassphrase(
 					strNewWalletPassphrase,
@@ -5187,6 +5193,20 @@ bool CWallet::FindStealthTransactions(const CTransaction& tx, mapValue_t& mapNar
 
 	int32_t nOutputIdOuter = -1;
 
+	// v2.0.0.9 rc12: the scan is linear in the outputs.  mapKeyOutputs holds the
+	// key IDs of the outputs that pay a key the wallet does not have, with the
+	// first output index for each.  It is built once per tx, at the first valid
+	// ephemeral key.
+	struct CStealthMatch
+	{
+		setStealthAddresses_t::iterator it;
+		ec_secret sShared;
+		CPubKey cpkE;
+	};
+
+	std::map<CKeyID, int32_t> mapKeyOutputs;
+	bool fKeyOutputsBuilt = false;
+
 	for(const CTxOut& txout : tx.vout)
 	{
 		nOutputIdOuter++;
@@ -5235,192 +5255,225 @@ bool CWallet::FindStealthTransactions(const CTransaction& tx, mapValue_t& mapNar
 			continue;
 		}
 
-		int32_t nOutputId = -1;
 		nStealth++;
-		
-		for(const CTxOut& txoutB : tx.vout)
+
+		// v2.0.0.9 rc12: check the ephemeral key once.  A push that is not a
+		// valid point cannot match any output, so it is skipped here.
+		if (!CPubKey(vchEphemPK).IsFullyValid())
 		{
-			nOutputId++;
+			continue;
+		}
 
-			if (&txoutB == &txout)
+		if (!fKeyOutputsBuilt)
+		{
+			fKeyOutputsBuilt = true;
+
+			int32_t nOutputId = -1;
+
+			for(const CTxOut& txoutB : tx.vout)
 			{
-				continue;
-			}
-			
-			bool txnMatch = false; // only 1 txn will match an ephem pk
-			//printf("txoutB scriptPubKey %s\n",  txoutB.scriptPubKey.ToString().c_str());
+				nOutputId++;
 
-			CTxDestination address;
-			if (!ExtractDestination(txoutB.scriptPubKey, address))
-			{
-				continue;
-			}
-			
-			if (address.type() != typeid(CKeyID))
-			{
-				continue;
-			}
-			
-			CKeyID ckidMatch = boost::get<CKeyID>(address);
+				//printf("txoutB scriptPubKey %s\n",  txoutB.scriptPubKey.ToString().c_str());
 
-			if (HaveKey(ckidMatch)) // no point checking if already have key
-			{
-				continue;
-			}
-			
-			for (setStealthAddresses_t::iterator it = stealthAddresses.begin(); it != stealthAddresses.end(); ++it)
-			{
-				if (it->scan_secret.size() != ec_secret_size)
-				{
-					continue; // stealth address is not owned
-				}
-				
-				//printf("it->Encodeded() %s\n",  it->Encoded().c_str());
-				memcpy(&sScan.e[0], &it->scan_secret[0], ec_secret_size);
-
-				if (StealthSecret(sScan, vchEphemPK, it->spend_pubkey, sShared, pkExtracted) != 0)
-				{
-					printf("StealthSecret failed.\n");
-					
-					continue;
-				}
-				
-				//printf("pkExtracted %"PRIszu": %s\n", pkExtracted.size(), HexStr(pkExtracted).c_str());
-
-				CPubKey cpkE(pkExtracted);
-
-				if (!cpkE.IsValid())
+				CTxDestination address;
+				if (!ExtractDestination(txoutB.scriptPubKey, address))
 				{
 					continue;
 				}
-				
-				CKeyID ckidE = cpkE.GetID();
 
-				if (ckidMatch != ckidE)
+				if (address.type() != typeid(CKeyID))
 				{
 					continue;
 				}
-				
+
+				CKeyID ckidMatch = boost::get<CKeyID>(address);
+
+				if (HaveKey(ckidMatch)) // no point checking if already have key
+				{
+					continue;
+				}
+
+				mapKeyOutputs.insert(std::make_pair(ckidMatch, nOutputId)); // keeps the first output for a key ID
+			}
+		}
+
+		if (mapKeyOutputs.empty())
+		{
+			continue;
+		}
+
+		// v2.0.0.9 rc12: one StealthSecret per owned stealth address, then a map
+		// lookup.  Matches are tried in output order, then stealth address order,
+		// as the old pair loop did; the first one handled ends the search.
+		std::multimap<int32_t, CStealthMatch> mapMatches;
+
+		for (setStealthAddresses_t::iterator it = stealthAddresses.begin(); it != stealthAddresses.end(); ++it)
+		{
+			if (it->scan_secret.size() != ec_secret_size)
+			{
+				continue; // stealth address is not owned
+			}
+
+			//printf("it->Encodeded() %s\n",  it->Encoded().c_str());
+			memcpy(&sScan.e[0], &it->scan_secret[0], ec_secret_size);
+
+			if (StealthSecret(sScan, vchEphemPK, it->spend_pubkey, sShared, pkExtracted) != 0)
+			{
 				if (fDebug)
 				{
-					printf("Found stealth txn to address %s\n", it->Encoded().c_str());
-				}
-				
-				if (IsLocked())
-				{
-					if (fDebug)
-					{
-						printf("Wallet is locked, adding key without secret.\n");
-					}
-					
-					// -- add key without secret
-					std::vector<uint8_t> vchEmpty;
-					AddCryptedKey(cpkE, vchEmpty);
-					CKeyID keyId = cpkE.GetID();
-					CDigitalNoteAddress coinAddress(keyId);
-					std::string sLabel = it->Encoded();
-					SetAddressBookName(keyId, sLabel);
-
-					CPubKey cpkEphem(vchEphemPK);
-					CPubKey cpkScan(it->scan_pubkey);
-					CStealthKeyMetadata lockedSkMeta(cpkEphem, cpkScan);
-
-					if (!CWalletDB(strWalletFile).WriteStealthKeyMeta(keyId, lockedSkMeta))
-					{
-						printf("WriteStealthKeyMeta failed for %s\n", coinAddress.ToString().c_str());
-					}
-					
-					mapStealthKeyMeta[keyId] = lockedSkMeta;
-					nFoundStealth++;
-				}
-				else
-				{
-					if (it->spend_secret.size() != ec_secret_size)
-					{
-						continue;
-					}
-					
-					memcpy(&sSpend.e[0], &it->spend_secret[0], ec_secret_size);
-
-
-					if (StealthSharedToSecretSpend(sShared, sSpend, sSpendR) != 0)
-					{
-						printf("StealthSharedToSecretSpend() failed.\n");
-						
-						continue;
-					}
-
-					ec_point pkTestSpendR;
-					if (SecretToPublicKey(sSpendR, pkTestSpendR) != 0)
-					{
-						printf("SecretToPublicKey() failed.\n");
-						
-						continue;
-					}
-
-					CSecret vchSecret;
-					vchSecret.resize(ec_secret_size);
-
-					memcpy(&vchSecret[0], &sSpendR.e[0], ec_secret_size);
-					CKey ckey;
-
-					try
-					{
-						ckey.Set(vchSecret.begin(), vchSecret.end(), true);
-						//ckey.SetSecret(vchSecret, true);
-					}
-					catch (std::exception& e)
-					{
-						printf("ckey.SetSecret() threw: %s.\n", e.what());
-						
-						continue;
-					}
-
-					CPubKey cpkT = ckey.GetPubKey();
-					
-					if (!cpkT.IsValid())
-					{
-						printf("cpkT is invalid.\n");
-						
-						continue;
-					}
-
-					if (!ckey.IsValid())
-					{
-						printf("Reconstructed key is invalid.\n");
-						
-						continue;
-					}
-
-					CKeyID keyID = cpkT.GetID();
-					if (fDebug)
-					{
-						CDigitalNoteAddress coinAddress(keyID);
-						
-						printf("Adding key %s.\n", coinAddress.ToString().c_str());
-					}
-
-					if (!AddKey(ckey))
-					{
-						printf("AddKey failed.\n");
-						
-						continue;
-					}
-
-					std::string sLabel = it->Encoded();
-					SetAddressBookName(keyID, sLabel);
-					nFoundStealth++;
+					printf("StealthSecret failed.\n");
 				}
 
-				txnMatch = true;
-				
-				break;
+				continue;
+			}
+
+			//printf("pkExtracted %"PRIszu": %s\n", pkExtracted.size(), HexStr(pkExtracted).c_str());
+
+			CPubKey cpkE(pkExtracted);
+
+			if (!cpkE.IsValid())
+			{
+				continue;
+			}
+
+			std::map<CKeyID, int32_t>::const_iterator mi = mapKeyOutputs.find(cpkE.GetID());
+
+			if (mi == mapKeyOutputs.end())
+			{
+				continue;
+			}
+
+			CStealthMatch match;
+			match.it = it;
+			match.sShared = sShared;
+			match.cpkE = cpkE;
+			mapMatches.insert(std::make_pair(mi->second, match)); // equal output index: kept in insertion order
+		}
+
+		for (std::multimap<int32_t, CStealthMatch>::iterator mit = mapMatches.begin(); mit != mapMatches.end(); ++mit)
+		{
+			setStealthAddresses_t::iterator it = mit->second.it;
+			CPubKey cpkE = mit->second.cpkE;
+			sShared = mit->second.sShared;
+
+			if (HaveKey(cpkE.GetID())) // already added for an earlier ephemeral key of this tx
+			{
+				continue;
+			}
+
+			if (fDebug)
+			{
+				printf("Found stealth txn to address %s\n", it->Encoded().c_str());
 			}
 			
-			if (txnMatch)
+			if (IsLocked())
 			{
-				break;
+				if (fDebug)
+				{
+					printf("Wallet is locked, adding key without secret.\n");
+				}
+				
+				// -- add key without secret
+				std::vector<uint8_t> vchEmpty;
+				AddCryptedKey(cpkE, vchEmpty);
+				CKeyID keyId = cpkE.GetID();
+				CDigitalNoteAddress coinAddress(keyId);
+				std::string sLabel = it->Encoded();
+				SetAddressBookName(keyId, sLabel);
+
+				CPubKey cpkEphem(vchEphemPK);
+				CPubKey cpkScan(it->scan_pubkey);
+				CStealthKeyMetadata lockedSkMeta(cpkEphem, cpkScan);
+
+				if (!CWalletDB(strWalletFile).WriteStealthKeyMeta(keyId, lockedSkMeta))
+				{
+					printf("WriteStealthKeyMeta failed for %s\n", coinAddress.ToString().c_str());
+				}
+				
+				mapStealthKeyMeta[keyId] = lockedSkMeta;
+				nFoundStealth++;
 			}
+			else
+			{
+				if (it->spend_secret.size() != ec_secret_size)
+				{
+					continue;
+				}
+				
+				memcpy(&sSpend.e[0], &it->spend_secret[0], ec_secret_size);
+
+
+				if (StealthSharedToSecretSpend(sShared, sSpend, sSpendR) != 0)
+				{
+					printf("StealthSharedToSecretSpend() failed.\n");
+					
+					continue;
+				}
+
+				ec_point pkTestSpendR;
+				if (SecretToPublicKey(sSpendR, pkTestSpendR) != 0)
+				{
+					printf("SecretToPublicKey() failed.\n");
+					
+					continue;
+				}
+
+				CSecret vchSecret;
+				vchSecret.resize(ec_secret_size);
+
+				memcpy(&vchSecret[0], &sSpendR.e[0], ec_secret_size);
+				CKey ckey;
+
+				try
+				{
+					ckey.Set(vchSecret.begin(), vchSecret.end(), true);
+					//ckey.SetSecret(vchSecret, true);
+				}
+				catch (std::exception& e)
+				{
+					printf("ckey.SetSecret() threw: %s.\n", e.what());
+					
+					continue;
+				}
+
+				CPubKey cpkT = ckey.GetPubKey();
+				
+				if (!cpkT.IsValid())
+				{
+					printf("cpkT is invalid.\n");
+					
+					continue;
+				}
+
+				if (!ckey.IsValid())
+				{
+					printf("Reconstructed key is invalid.\n");
+					
+					continue;
+				}
+
+				CKeyID keyID = cpkT.GetID();
+				if (fDebug)
+				{
+					CDigitalNoteAddress coinAddress(keyID);
+					
+					printf("Adding key %s.\n", coinAddress.ToString().c_str());
+				}
+
+				if (!AddKey(ckey))
+				{
+					printf("AddKey failed.\n");
+					
+					continue;
+				}
+
+				std::string sLabel = it->Encoded();
+				SetAddressBookName(keyID, sLabel);
+				nFoundStealth++;
+			}
+
+			break; // only 1 txn will match an ephem pk
 		}
 	}
 

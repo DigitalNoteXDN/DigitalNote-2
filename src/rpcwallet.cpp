@@ -2093,6 +2093,9 @@ json_spirit::Value listtransactions(const json_spirit::Array& params, bool fHelp
 		throw JSONRPCError(RPC_INVALID_PARAMETER, "Negative from");
 	}
 
+	// v2.0.0.9 rc12: keep nCount + nFrom within the int range
+	nCount = std::min(nCount, std::numeric_limits<int>::max() - nFrom);
+
 	json_spirit::Array ret;
 
 	const TxItems & txOrdered = pwalletMain->wtxOrdered;
@@ -2559,7 +2562,9 @@ json_spirit::Value keypoolrefill(const json_spirit::Array& params, bool fHelp)
 
 static void LockWallet(CWallet* pWallet)
 {
-	LOCK(cs_nWalletUnlockTime);
+	// v2.0.0.9 rc12: cs_wallet before cs_nWalletUnlockTime, the same order
+	// as the RPC dispatcher, walletpassphrase and walletlock
+	LOCK2(pWallet->cs_wallet, cs_nWalletUnlockTime);
 
 	nWalletUnlockTime = 0;
 	pWallet->Lock();
@@ -2613,9 +2618,28 @@ json_spirit::Value walletpassphrase(const json_spirit::Array& params, bool fHelp
 	// Alternately, find a way to make params[0] mlock()'d to begin with.
 	strWalletPass = params[0].get_str().c_str();
 
+	// v2.0.0.9 rc12: read and check the timeout and stakingonly before the
+	// unlock, so a bad argument leaves the wallet as it was
+	int64_t nSleepTime = params[1].get_int64();
+
+	// If the timeout value is too large or negative, the conversion from nSleepTime to seconds
+	// results in a negative value and the wallet unlocking will fail.
+	if (nSleepTime > INT32_MAX || nSleepTime < 0)
+	{
+		throw JSONRPCError(RPC_INVALID_PARAMETER, "Error: The timeout value entered was incorrect.");
+	}
+
+	// ppcoin: if user OS account compromised prevent trivial sendmoney commands
+	bool fStakingOnly = false;
+	if (params.size() > 2)
+	{
+		fStakingOnly = params[2].get_bool();
+	}
+
 	if (strWalletPass.length() > 0)
 	{
-		if (!pwalletMain->Unlock(strWalletPass))
+		// v2.0.0.9 rc12: unlock straight into the requested mode
+		if (!pwalletMain->Unlock(strWalletPass, false, fStakingOnly))
 		{
 			throw JSONRPCError(RPC_WALLET_PASSPHRASE_INCORRECT, "Error: The wallet passphrase entered was incorrect.");
 		}
@@ -2628,33 +2652,29 @@ json_spirit::Value walletpassphrase(const json_spirit::Array& params, bool fHelp
 		);
 	}
 
-	pwalletMain->TopUpKeyPool();
+	// Unlock leaves the flag as it was when the wallet was already fully
+	// unlocked, so set it here as well
+	fWalletUnlockStakingOnly = fStakingOnly;
 
-	int64_t nSleepTime = params[1].get_int64();
-
-	// If the timeout value is too large or negative, the conversion from nSleepTime to seconds
-	// results in a negative value and the wallet unlocking will fail.
-	if (nSleepTime > INT32_MAX || nSleepTime < 0)
+	try
 	{
+		pwalletMain->TopUpKeyPool();
+
+		LOCK(cs_nWalletUnlockTime);
+
+		nWalletUnlockTime = GetTime() + nSleepTime;
+
+		RPCRunLater("lockwallet", boost::bind(&LockWallet, pwalletMain), nSleepTime);
+	}
+	catch (...)
+	{
+		// v2.0.0.9 rc12: an error after the unlock locks the wallet again
+		LOCK(cs_nWalletUnlockTime);
+
 		pwalletMain->Lock();
-		
-		throw JSONRPCError(RPC_INVALID_PARAMETER, "Error: The timeout value entered was incorrect.");
-	}
+		nWalletUnlockTime = 0;
 
-	LOCK(cs_nWalletUnlockTime);
-
-	nWalletUnlockTime = GetTime() + nSleepTime;
-
-	RPCRunLater("lockwallet", boost::bind(&LockWallet, pwalletMain), nSleepTime);
-
-	// ppcoin: if user OS account compromised prevent trivial sendmoney commands
-	if (params.size() > 2)
-	{
-		fWalletUnlockStakingOnly = params[2].get_bool();
-	}
-	else
-	{
-		fWalletUnlockStakingOnly = false;
+		throw;
 	}
 
 	return json_spirit::Value::null;
@@ -3069,6 +3089,9 @@ json_spirit::Value liststealthaddresses(const json_spirit::Array& params, bool f
 		{
 			throw std::runtime_error("Failed: Wallet must be unlocked.");
 		}
+
+		// v2.0.0.9 rc12: secrets need a full unlock, not staking-only
+		EnsureWalletIsUnlocked();
 	}
 
 	json_spirit::Object result;

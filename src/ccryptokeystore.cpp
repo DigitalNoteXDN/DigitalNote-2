@@ -278,11 +278,22 @@ bool CCryptoKeyStore::Unlock(const CKeyingMaterial& vMasterKeyIn)
 			return false;
 		}
 		
+		// v2.0.0.9 rc12: check the master key against the first key that has a
+		// secret.  An empty secret is a stealth key received while locked; it is
+		// filled in by UnlockStealthAddresses after the unlock.  With no key to
+		// check against, the master key is not accepted.
+		bool fChecked = false;
+		
 		for (CryptedKeyMap::const_iterator mi = mapCryptedKeys.begin(); mi != mapCryptedKeys.end(); mi++)
 		{
 			const CPubKey &vchPubKey = (*mi).second.first;
 			const std::vector<unsigned char> &vchCryptedSecret = (*mi).second.second;
 			CKeyingMaterial vchSecret;
+			
+			if (vchCryptedSecret.empty())
+			{
+				continue;
+			}
 			
 			if(!DecryptSecret(vMasterKeyIn, vchCryptedSecret, vchPubKey.GetHash(), vchSecret))
 			{
@@ -300,9 +311,16 @@ bool CCryptoKeyStore::Unlock(const CKeyingMaterial& vMasterKeyIn)
 			
 			if (key.GetPubKey() == vchPubKey)
 			{
+				fChecked = true;
+				
 				break;
 			}
 			
+			return false;
+		}
+		
+		if (!fChecked)
+		{
 			return false;
 		}
 		
