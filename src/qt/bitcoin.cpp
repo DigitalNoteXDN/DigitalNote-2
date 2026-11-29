@@ -42,6 +42,10 @@
 #include <boost/filesystem.hpp>
 #include <boost/thread.hpp>
 
+#ifndef WIN32
+#include <sys/stat.h>	// v2.0.0.9 rc12: umask()
+#endif
+
 #include "bitcoingui.h"
 #include "clientmodel.h"
 #include "walletmodel.h"
@@ -241,6 +245,12 @@ void DebugMessageHandler(QtMsgType type, const QMessageLogContext& context, cons
 #ifndef BITCOIN_QT_TEST
 int main(int argc, char *argv[])
 {	
+#ifndef WIN32
+	// v2.0.0.9 rc12: owner-only permissions for every file and folder this
+	// process creates (datadir, conf, debug.log), set before any of them exist.
+	umask(077);
+#endif
+
 	fHaveGUI = true;
     // Command-line options take precedence:
     ParseParameters(argc, argv);
@@ -385,7 +395,18 @@ int main(int argc, char *argv[])
     // daemon path in bitcoind.cpp.
     GenerateDefaultConfigFile();
 
-    ReadConfigFile(mapArgs, mapMultiArgs);
+    // v2.0.0.9 rc12: a malformed conf line throws; show it instead of exiting
+    // with no window.  Not translated, as with the datadir error above.
+    try
+    {
+        ReadConfigFile(mapArgs, mapMultiArgs);
+    }
+    catch (const std::exception& e)
+    {
+        QMessageBox::critical(0, "DigitalNote",
+                              QString("Error reading configuration file: %1").arg(QString::fromStdString(e.what())));
+        return 1;
+    }
 
 
     // Application identification (must be set before OptionsModel is initialized,

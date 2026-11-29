@@ -84,6 +84,10 @@ namespace boost
 	#include <sys/prctl.h>
 #endif
 
+#ifndef WIN32
+	#include <sys/stat.h>	// v2.0.0.9 rc12: chmod() for the generated conf
+#endif
+
 static const char alphanum[] =
 	"0123456789"
 	"ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -1699,6 +1703,17 @@ void GenerateDefaultConfigFile()
 				  pathConfig.string().c_str());
 		return;
 	}
+
+#ifndef WIN32
+	// v2.0.0.9 rc12: the conf holds rpcpassword.  Owner read/write only, set
+	// before anything is written to it.
+	// Same call as walletrebuild.cpp.
+	if (chmod(pathConfig.string().c_str(), S_IRUSR | S_IWUSR) != 0)
+	{
+		LogPrintf("GenerateDefaultConfigFile -- could not set owner-only permissions on %s\n",
+				  pathConfig.string().c_str());
+	}
+#endif
 
 	// Note: deliberately NO "testnet=1" line.  Network selection is by
 	// the -testnet command-line switch only; a testnet= line in the conf

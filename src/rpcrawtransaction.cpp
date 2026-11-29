@@ -574,7 +574,7 @@ json_spirit::Value signrawtransaction(const json_spirit::Array& params, bool fHe
 		}
 	}
 #ifdef ENABLE_WALLET
-	else
+	else if (pwalletMain)	// v2.0.0.9 rc12: no wallet (-disablewallet), nothing to unlock
 	{
 		EnsureWalletIsUnlocked();
 	}
@@ -713,7 +713,11 @@ json_spirit::Value signrawtransaction(const json_spirit::Array& params, bool fHe
 		// ... and merge in other signatures:
 		for(const CTransaction& txv : txVariants)
 		{
-			txin.scriptSig = CombineSignatures(prevPubKey, mergedTx, i, txin.scriptSig, txv.vin[i].scriptSig);
+			// v2.0.0.9 rc12: skip a variant that has no input i.
+			if (i < txv.vin.size())
+			{
+				txin.scriptSig = CombineSignatures(prevPubKey, mergedTx, i, txin.scriptSig, txv.vin[i].scriptSig);
+			}
 		}
 		
 		if (!VerifyScript(txin.scriptSig, prevPubKey, mergedTx, i, STANDARD_SCRIPT_VERIFY_FLAGS, 0))

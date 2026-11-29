@@ -364,7 +364,7 @@ std::string HelpMessage()
 
 	strUsage += "\n" + ui_translate("Block creation options:") + "\n";
 	strUsage += "  -blockminsize=<n>      "   + ui_translate("Set minimum block size in bytes (default: 0)") + "\n";
-	strUsage += "  -blockmaxsize=<n>      "   + strprintf(ui_translate("Set maximum block size in bytes (default: %u)"), MAX_BLOCK_SIZE_GEN/2) + "\n";
+	strUsage += "  -blockmaxsize=<n>      "   + strprintf(ui_translate("Set maximum block size in bytes (default and maximum: %u)"), MIN_BLOCK_SIZE/2) + "\n";	// v2.0.0.9 rc12: capped in CreateNewBlock
 	strUsage += "  -blockprioritysize=<n> "   + ui_translate("Set maximum size of high-priority/low-fee transactions in bytes (default: 50000)") + "\n";
 
 	strUsage += "\n" + ui_translate("SSL options: (see the DigitalNote Wiki for SSL setup instructions)") + "\n";
@@ -702,6 +702,20 @@ bool AppInit2(boost::thread_group& threadGroup)
 
 #ifdef ENABLE_WALLET
 	bool fDisableWallet = GetBoolArg("-disablewallet", false);
+
+	// v2.0.0.9 rc12: the GUI's wallet model needs a wallet.
+	if (fDisableWallet && fHaveGUI)
+	{
+		return InitError(ui_translate("-disablewallet is not supported by DigitalNote-qt. Use DigitalNoted to run a node without a wallet."));
+	}
+
+	// v2.0.0.9 rc12: secure messaging needs the wallet (none with -disablewallet).
+	if (fDisableWallet && !fNoSmsg)
+	{
+		fNoSmsg = true;
+
+		LogPrintf("AppInit2 : parameter interaction: -disablewallet set -> secure messaging disabled\n");
+	}
 #endif
 
 	if (mapArgs.count("-timeout"))

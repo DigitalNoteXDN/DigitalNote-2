@@ -856,6 +856,13 @@ json_spirit::Value getblocktemplate(const json_spirit::Array& params, bool fHelp
 		);
 	}
 
+	// v2.0.0.9 rc12: getblocktemplate is registered without the wallet
+	// requirement, and the mining key exists only when a wallet is loaded.
+	if (!pwalletMain || !pMiningKey)
+	{
+		throw JSONRPCError(RPC_WALLET_ERROR, "getblocktemplate needs a wallet (running with -disablewallet)");
+	}
+
 	std::string strMode = "template";
 	if (params.size() > 0)
 	{

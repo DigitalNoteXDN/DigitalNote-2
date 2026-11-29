@@ -2,6 +2,10 @@
 #include <boost/filesystem.hpp>
 #include <boost/thread.hpp>
 
+#ifndef WIN32
+#include <sys/stat.h>	// v2.0.0.9 rc12: umask()
+#endif
+
 #include "rpcclient.h"
 #include "init.h"
 #include "util.h"
@@ -98,7 +102,17 @@ bool AppInit(int argc, char* argv[])
 		// GetConfigFile both resolve the network-specific path the same way.
 		GenerateDefaultConfigFile();
 
-		ReadConfigFile(mapArgs, mapMultiArgs);
+		// v2.0.0.9 rc12: a malformed conf line throws; report it and exit with 1.
+		try
+		{
+			ReadConfigFile(mapArgs, mapMultiArgs);
+		}
+		catch (const std::exception& e)
+		{
+			fprintf(stderr, "Error reading configuration file: %s\n", e.what());
+
+			return false;
+		}
 
 		if (mapArgs.count("-?") || mapArgs.count("--help"))
 		{
@@ -203,6 +217,12 @@ bool AppInit(int argc, char* argv[])
 
 int main(int argc, char* argv[])
 {
+#ifndef WIN32
+	// v2.0.0.9 rc12: owner-only permissions for every file and folder this
+	// process creates (datadir, conf, debug.log), set before any of them exist.
+	umask(077);
+#endif
+
 	bool fRet = false;
 	
 	// Connect bitcoind signal handlers
