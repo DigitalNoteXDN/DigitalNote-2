@@ -256,6 +256,15 @@ void CMasternode::Check()
 		return;
 	}
 
+	// v2.0.0.9 rc12: a lastTimeSeen in the future (for example from
+	// mncache.dat) is set to now, so expiry and removal run on schedule.
+	const int64_t nNow = GetAdjustedTime();
+
+	if(lastTimeSeen > nNow)
+	{
+		lastTimeSeen = nNow;
+	}
+
 	if(!UpdatedWithin(MASTERNODE_REMOVAL_SECONDS))
 	{
 		activeState = MASTERNODE_REMOVE;

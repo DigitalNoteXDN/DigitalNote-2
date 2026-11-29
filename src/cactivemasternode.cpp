@@ -16,6 +16,7 @@
 #include "main_extern.h"
 #include "cblockindex.h"
 #include "util.h"
+#include "base58.h"
 #include "cmasternode.h"
 #include "cmasternodeman.h"
 #include "cmasternodevotetracker.h"
@@ -827,6 +828,21 @@ bool CActiveMasternode::GetVinFromOutput(COutput out, CTxIn& vin, CPubKey& pubke
 	return true;
 }
 
+// v2.0.0.9 rc12: the alias as shown in the not-capable reason for a bad
+// masternode.conf line.  A first token in masternodeprivkey format is shown
+// as "?".  Same rule as CMasternodeConfig::read.
+static std::string ConfAliasForReason(const std::string &strAlias)
+{
+	std::vector<unsigned char> vchData;
+
+	if (DecodeBase58Check(strAlias, vchData) && (vchData.size() == 33 || vchData.size() == 34))
+	{
+		return "?";
+	}
+
+	return strAlias;
+}
+
 // v2.0.0.8 -- collateral selection for a LOCALLY-started masternode.
 //
 // THE BUG this fixes: ManageStatus() (the local-start path) previously
@@ -885,8 +901,12 @@ bool CActiveMasternode::GetLocalMasternodeVin(CTxIn& vin, CPubKey& pubkey, CKey&
 
 		if (streamConfig.good())
 		{
+			int nLine = 0;
+
 			for (std::string line; std::getline(streamConfig, line); )
 			{
+				nLine++;
+
 				// v2.0.0.9 rc9 (review 3.11, A18): trim whitespace and a Windows
 				// '\r'; skip blank lines and '#' comment lines (same rules as
 				// CMasternodeConfig::read).  A genuinely malformed line still
@@ -909,13 +929,17 @@ bool CActiveMasternode::GetLocalMasternodeVin(CTxIn& vin, CPubKey& pubkey, CKey&
 				std::istringstream iss(line);
 				std::string cAlias, cIp, cPrivKey, cTxHash, cOutputIndex;
 
+				// v2.0.0.9 rc12: the reason gives the line number and alias
+				// only, never the line.
 				if (!(iss >> cAlias >> cIp >> cPrivKey >> cTxHash >> cOutputIndex))
 				{
 					// Q2: malformed line -> filter untrustworthy -> refuse.
 					streamConfig.close();
 					strNotCapableReason =
-						"Cannot start: masternode.conf could not be parsed "
-						"(bad line: \"" + line + "\"). Fix the file -- starting "
+						"Cannot start: masternode.conf line " +
+						boost::lexical_cast<std::string>(nLine) +
+						" (alias " + ConfAliasForReason(cAlias) + ") could not be "
+						"parsed (fewer than 5 fields). Fix the file -- starting "
 						"could otherwise select a collateral belonging to "
 						"another masternode.";
 					LogPrintf("CActiveMasternode::GetLocalMasternodeVin - %s\n",
@@ -933,9 +957,11 @@ bool CActiveMasternode::GetLocalMasternodeVin(CTxIn& vin, CPubKey& pubkey, CKey&
 				{
 					streamConfig.close();
 					strNotCapableReason =
-						"Cannot start: masternode.conf has a non-numeric "
-						"output index (line: \"" + line + "\"). Fix the file "
-						"before starting.";
+						"Cannot start: masternode.conf line " +
+						boost::lexical_cast<std::string>(nLine) +
+						" (alias " + ConfAliasForReason(cAlias) + ") has a "
+						"non-numeric output index. Fix the file before "
+						"starting.";
 					LogPrintf("CActiveMasternode::GetLocalMasternodeVin - %s\n",
 							  strNotCapableReason.c_str());
 					return false;

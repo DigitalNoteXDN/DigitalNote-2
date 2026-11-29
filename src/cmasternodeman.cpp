@@ -869,6 +869,10 @@ void CMasternodeMan::ProcessMessage(CNode* pfrom, std::string& strCommand, CData
 			return;
 		}
 
+		// v2.0.0.9 rc12: lastUpdated is not part of the signed message.  Keep
+		// it within [sigTime, now] before it is stored (new entry) or relayed.
+		lastUpdated = std::min(std::max(lastUpdated, sigTime), GetAdjustedTime());
+
 		bool isLocal = addr.IsRFC1918() || addr.IsLocal();
 		//if(RegTest())
 		//{
