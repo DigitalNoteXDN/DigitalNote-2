@@ -48,6 +48,7 @@ Notes:
 #include "main_extern.h"
 #include "init.h"
 #include "cwallet.h"
+#include "wallet.h"
 #include "ecwrapper.h"
 #include "smsg.h"
 #include "smsg_const.h"
@@ -678,6 +679,12 @@ int AddWalletAddresses()
 		LogPrint("smsg", "DigitalNote::SMSG::AddWalletAddresses()\n");
 	}
 
+	// v2.0.0.9 rc12: no wallet (-disablewallet), nothing to add
+	if (!pwalletMain)
+	{
+		return 1;
+	}
+
 	std::string sAnonPrefix("ao ");
 	uint32_t nAdded = 0;
 
@@ -925,6 +932,14 @@ bool Start(bool fDontStart, bool fScanChain)
 		return false;
 	}
 
+	// v2.0.0.9 rc12: secure messaging needs the wallet (none with -disablewallet)
+	if (!pwalletMain)
+	{
+		LogPrintf("Secure messaging not started: no wallet.\n");
+		
+		return false;
+	}
+
 	LogPrint("smsg", "Secure messaging starting.\n");
 
 	DigitalNote::SMSG::ext_enabled = true;
@@ -1037,6 +1052,14 @@ bool Enable()
 	if (DigitalNote::SMSG::ext_enabled)
 	{
 		LogPrint("smsg", "DigitalNote::SMSG::Enable: secure messaging is already enabled.\n");
+		
+		return false;
+	}
+
+	// v2.0.0.9 rc12: secure messaging needs the wallet (none with -disablewallet)
+	if (!pwalletMain)
+	{
+		LogPrintf("DigitalNote::SMSG::Enable: no wallet, secure messaging not enabled.\n");
 		
 		return false;
 	}
@@ -1437,6 +1460,17 @@ bool ReceiveData(CNode* pfrom, const std::string &strCommand, CDataStream& vRecv
 			return false;
 		}
 		
+		// v2.0.0.9 rc12: at most one entry per bucket in the retention window,
+		// the same limit smsgInv uses.
+		if (nBuckets > (SMSG_RETENTION / SMSG_BUCKET_LEN) + 1)
+		{
+			LogPrint("smsg", "Peer asked for more buckets than possible %u, %u.\n", nBuckets, (SMSG_RETENTION / SMSG_BUCKET_LEN) + 1);
+			
+			Misbehaving(pfrom->GetId(), 1);
+			
+			return false;
+		}
+		
 		if (fDebugSmsg)
 		{
 			LogPrint("smsg", "smsgShow: peer wants to see content of %u buckets.\n", nBuckets);
@@ -1445,12 +1479,24 @@ bool ReceiveData(CNode* pfrom, const std::string &strCommand, CDataStream& vRecv
 		std::map<int64_t, DigitalNote::SMSG::Bucket>::iterator itb;
 		std::set<DigitalNote::SMSG::Token>::iterator it;
 		std::vector<uint8_t> vchDataOut;
+		std::set<int64_t> setShown; // v2.0.0.9 rc12: answer each bucket time once
 		int64_t time;
 		uint8_t* pIn = &vchData[4];
 		
 		for (uint32_t i = 0; i < nBuckets; ++i, pIn += 8)
 		{
+			// v2.0.0.9 rc12: stop once the peer's send buffer is full
+			if (pfrom->nSendSize >= SendBufferSize())
+			{
+				break;
+			}
+			
 			memcpy(&time, pIn, 8);
+			
+			if (!setShown.insert(time).second)
+			{
+				continue;
+			}
 			
 			{
 				LOCK(DigitalNote::SMSG::ext_cs);
@@ -3829,6 +3875,17 @@ int Send(std::string &addressFrom, std::string &addressTo, std::string &message,
 		return 1;
 	}
 
+	// v2.0.0.9 rc12: a staking-only unlock does not allow sending (same rule as
+	// EnsureWalletIsUnlocked in rpcwallet.cpp).
+	if (fWalletUnlockStakingOnly)
+	{
+		sError = "Wallet is unlocked for staking only.";
+		
+		LogPrint("smsg", "Wallet is unlocked for staking only.\n");
+		
+		return 1;
+	}
+
 	if (message.size() > SMSG_MAX_MSG_BYTES)
 	{
 		std::ostringstream oss;
@@ -4245,6 +4302,12 @@ int Decrypt(bool fTestOnly, std::string &address, uint8_t *pHeader, uint8_t *pPa
 	uint8_t* pMsgData;
 	bool fFromAnonymous;
 	
+	// v2.0.0.9 rc12: the shortest payload is the 9-byte anon header
+	if (vchPayload.size() < 9)
+	{
+		return errorN(1, "%s: Payload is too short, %u.", __func__, vchPayload.size());
+	}
+	
 	if ((uint32_t)vchPayload[0] == 250)
 	{
 		fFromAnonymous = true;
@@ -4259,11 +4322,25 @@ int Decrypt(bool fTestOnly, std::string &address, uint8_t *pHeader, uint8_t *pPa
 	{
 		fFromAnonymous = false;
 		
+		// v2.0.0.9 rc12: a payload with a sender carries the full payload header
+		if (vchPayload.size() < SMSG_PL_HDR_LEN)
+		{
+			return errorN(1, "%s: Payload is too short, %u.", __func__, vchPayload.size());
+		}
+		
 		lenData = vchPayload.size() - (SMSG_PL_HDR_LEN);
 		
 		memcpy(&lenPlain, &vchPayload[1+20+65], 4);
 		
 		pMsgData = &vchPayload[SMSG_PL_HDR_LEN];
+	}
+
+	// v2.0.0.9 rc12: check the lengths from the payload before using them.
+	// Encrypt() sends text over 128 bytes compressed and shorter text as is.
+	if (lenPlain > SMSG_MAX_MSG_BYTES
+		|| (lenPlain > 128 ? lenData > SMSG_MAX_MSG_WORST : lenData != lenPlain))
+	{
+		return errorN(1, "%s: Payload lengths are not valid, %u %u.", __func__, lenPlain, lenData);
 	}
 
 	try
