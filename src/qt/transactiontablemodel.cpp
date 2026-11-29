@@ -692,7 +692,10 @@ QVariant TransactionTableModel::txStatusDecoration(const TransactionRecord *wtx)
     case TransactionStatus::Conflicted:
         return QIcon(":/icons/transaction_conflicted");
     case TransactionStatus::Locked:
-        return QIcon(":/icons/lock_closed");	// v2.0.0.9 rc10
+        // v2.0.0.9 rc10; rc12: was ":/icons/lock_closed", the status bar's
+        // WHITE lock, invisible on an unselected row.  This one is the same
+        // shape in the purple of the clock and tick icons in this column.
+        return QIcon(":/icons/lock_closed_status");
     case TransactionStatus::Immature: {
         int total = wtx->status.depth + wtx->status.matures_in;
         int part = (wtx->status.depth * 4 / total) + 1;
