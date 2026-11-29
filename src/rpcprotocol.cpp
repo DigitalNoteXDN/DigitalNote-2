@@ -10,6 +10,10 @@
 // Number of bytes to allocate and read at most at once in post data
 const size_t POST_READ_SIZE = 256 * 1024;
 
+// v2.0.0.9 rc12: limits for the request line and headers (read before authentication)
+static const size_t MAX_HTTP_LINE_SIZE = 8 * 1024;
+static const int MAX_HTTP_HEADERS = 100;
+
 //
 // HTTP protocol
 //
@@ -118,12 +122,41 @@ std::string HTTPReply(int nStatus, const std::string& strMsg, bool keepalive)
 	);
 }
 
+// v2.0.0.9 rc12: std::getline with a length limit. False if the line is longer
+// than nMaxSize bytes; the rest of the line is then left unread.
+static bool GetLineLimited(std::basic_istream<char>& stream, std::string& str, size_t nMaxSize)
+{
+	str.clear();
+
+	for (int c = stream.get(); c != std::char_traits<char>::eof(); c = stream.get())
+	{
+		if (c == '\n')
+		{
+			return true;
+		}
+
+		if (str.size() >= nMaxSize)
+		{
+			return false;
+		}
+
+		str += (char)c;
+	}
+
+	return true;
+}
+
 bool ReadHTTPRequestLine(std::basic_istream<char>& stream, int &proto, std::string& http_method, std::string& http_uri)
 {
 	std::string str;
 	std::vector<std::string> vWords;
 
-	getline(stream, str);
+	// v2.0.0.9 rc12: request line capped at MAX_HTTP_LINE_SIZE
+	if (!GetLineLimited(stream, str, MAX_HTTP_LINE_SIZE))
+	{
+		return false;
+	}
+
 	boost::split(vWords, str, boost::is_any_of(" "));
 
 	if (vWords.size() < 2)
@@ -190,19 +223,31 @@ int ReadHTTPStatus(std::basic_istream<char>& stream, int &proto)
 	return atoi(vWords[1].c_str());
 }
 
-int ReadHTTPHeaders(std::basic_istream<char>& stream, mapHeadersRet_t& mapHeadersRet)
+// v2.0.0.9 rc12: false if a header line is over MAX_HTTP_LINE_SIZE or there are
+// more than MAX_HTTP_HEADERS lines; reading stops there.
+static bool ReadHTTPHeadersLimited(std::basic_istream<char>& stream, mapHeadersRet_t& mapHeadersRet, int& nLen)
 {
-	int nLen = 0;
+	int nHeaders = 0;
+
+	nLen = 0;
 
 	while (true)
 	{
 		std::string str;
 		
-		std::getline(stream, str);
+		if (!GetLineLimited(stream, str, MAX_HTTP_LINE_SIZE))
+		{
+			return false;
+		}
 		
 		if (str.empty() || str == "\r")
 		{
 			break;
+		}
+		
+		if (++nHeaders > MAX_HTTP_HEADERS)
+		{
+			return false;
 		}
 		
 		std::string::size_type nColon = str.find(":");
@@ -226,6 +271,15 @@ int ReadHTTPHeaders(std::basic_istream<char>& stream, mapHeadersRet_t& mapHeader
 		}
 	}
 
+	return true;
+}
+
+int ReadHTTPHeaders(std::basic_istream<char>& stream, mapHeadersRet_t& mapHeadersRet)
+{
+	int nLen = 0;
+
+	ReadHTTPHeadersLimited(stream, mapHeadersRet, nLen);
+
 	return nLen;
 }
 
@@ -236,7 +290,13 @@ int ReadHTTPMessage(std::basic_istream<char>& stream, mapHeadersRet_t& mapHeader
 	strMessageRet = "";
 
 	// Read header
-	int nLen = ReadHTTPHeaders(stream, mapHeadersRet);
+	int nLen = 0;
+
+	// v2.0.0.9 rc12: header limits exceeded; the caller answers 400 and closes
+	if (!ReadHTTPHeadersLimited(stream, mapHeadersRet, nLen))
+	{
+		return HTTP_BAD_REQUEST;
+	}
 
 	if (nLen < 0 || (size_t)nLen > max_size)
 	{

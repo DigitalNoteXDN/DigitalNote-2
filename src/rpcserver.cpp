@@ -286,6 +286,196 @@ bool ClientAllowed(const boost::asio::ip::address& address)
 	return false;
 }
 
+// v2.0.0.9 rc12: live RPC connections, for the request read timeout and for StopRPCThreads.
+// A socket is shut down only while its entry is listed, and only under cs_rpcConnections;
+// the entry is removed under the same lock before the socket is closed.
+static const int RPC_READ_TIMEOUT = 30; // seconds to deliver one complete request
+
+#ifdef WIN32
+typedef SOCKET rpc_socket_t;	// asio's Windows native_handle_type converts to SOCKET
+#else
+typedef int rpc_socket_t;
+#endif
+
+struct RPCConnectionState
+{
+	rpc_socket_t hSocket;
+	std::string strPeer;
+	bool fReading;		// waiting for or reading a request: the timeout applies
+	bool fShutdown;		// shut down by the timeout or by StopRPCThreads
+	std::chrono::steady_clock::time_point tDeadline;
+};
+
+typedef std::map<AcceptedConnection*, RPCConnectionState> map_rpc_connections_t;
+
+static boost::mutex cs_rpcConnections;
+static map_rpc_connections_t mapRPCConnections;
+static bool fRPCConnectionsStopping = false;
+static boost::thread* rpc_watchdog_thread = NULL;
+
+// v2.0.0.9 rc12: make a read blocked on this socket, and any later read, return at once.
+// shutdown() does not block.
+static void RPCShutdownSocket(rpc_socket_t hSocket)
+{
+#ifdef WIN32
+	::shutdown(hSocket, SD_BOTH);
+
+	// Windows: also cancel a recv() already blocked in the worker thread (CancelIoEx, Vista and later)
+	typedef BOOL (WINAPI *PCANCELIOEX)(HANDLE, LPOVERLAPPED);
+
+	static PCANCELIOEX cancelIoEx = (PCANCELIOEX)GetProcAddress(GetModuleHandleA("Kernel32.dll"), "CancelIoEx");
+
+	if (cancelIoEx != NULL)
+	{
+		cancelIoEx(reinterpret_cast<HANDLE>(hSocket), NULL);
+	}
+#else
+	::shutdown(hSocket, SHUT_RDWR);
+#endif
+}
+
+static void RPCConnectionAdd(AcceptedConnection* conn, rpc_socket_t hSocket, const std::string& strPeer)
+{
+	RPCConnectionState state;
+
+	state.hSocket = hSocket;
+	state.strPeer = strPeer;
+	state.fReading = false;
+	state.fShutdown = false;
+
+	boost::mutex::scoped_lock lock(cs_rpcConnections);
+
+	mapRPCConnections[conn] = state;
+}
+
+static void RPCConnectionRemove(AcceptedConnection* conn)
+{
+	boost::mutex::scoped_lock lock(cs_rpcConnections);
+
+	mapRPCConnections.erase(conn);
+}
+
+// v2.0.0.9 rc12: start the timeout for one request. False when the server is stopping.
+static bool RPCConnectionReadBegin(AcceptedConnection* conn)
+{
+	boost::mutex::scoped_lock lock(cs_rpcConnections);
+
+	if (fRPCConnectionsStopping)
+	{
+		return false;
+	}
+
+	map_rpc_connections_t::iterator it = mapRPCConnections.find(conn);
+
+	if (it != mapRPCConnections.end())
+	{
+		it->second.fReading = true;
+		it->second.tDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(RPC_READ_TIMEOUT);
+	}
+
+	return true;
+}
+
+// v2.0.0.9 rc12: the request has been read; stop the timeout. False if the socket
+// was shut down meanwhile (timeout or stop): the request is then not run.
+static bool RPCConnectionReadEnd(AcceptedConnection* conn)
+{
+	boost::mutex::scoped_lock lock(cs_rpcConnections);
+
+	map_rpc_connections_t::iterator it = mapRPCConnections.find(conn);
+
+	if (it == mapRPCConnections.end())
+	{
+		return true;
+	}
+
+	it->second.fReading = false;
+
+	return !it->second.fShutdown;
+}
+
+// v2.0.0.9 rc12: shut down connections still reading a request past the deadline.
+// fStop (StopRPCThreads): every connection reading a request, and refuse further reads.
+static void RPCConnectionsShutdown(bool fStop)
+{
+	std::vector<std::string> vTimedOut;
+
+	{
+		boost::mutex::scoped_lock lock(cs_rpcConnections);
+
+		const std::chrono::steady_clock::time_point tNow = std::chrono::steady_clock::now();
+
+		if (fStop)
+		{
+			fRPCConnectionsStopping = true;
+		}
+
+		for (map_rpc_connections_t::iterator it = mapRPCConnections.begin(); it != mapRPCConnections.end(); ++it)
+		{
+			RPCConnectionState& state = it->second;
+
+			// Already shut down but still reading: wake it again (Windows: see RPCShutdownSocket)
+			if (!state.fReading || (!fStop && !state.fShutdown && tNow < state.tDeadline))
+			{
+				continue;
+			}
+
+			if (!state.fShutdown && !fStop)
+			{
+				vTimedOut.push_back(state.strPeer);
+			}
+
+			state.fShutdown = true;
+
+			// Under the lock: a listed socket has not been closed yet
+			RPCShutdownSocket(state.hSocket);
+		}
+	}
+
+	for (const std::string& strPeer : vTimedOut)
+	{
+		LogPrint("rpc", "ThreadRPCServer: closed connection from %s, no complete request within %d s\n", strPeer, RPC_READ_TIMEOUT);
+	}
+}
+
+// v2.0.0.9 rc12: timeout thread. Separate from the RPC workers, which may all be blocked in reads.
+static void RPCConnectionWatchdog()
+{
+	try
+	{
+		while (true)
+		{
+			MilliSleep(1000);
+
+			RPCConnectionsShutdown(false);
+		}
+	}
+	catch (const boost::thread_interrupted&)
+	{
+	}
+}
+
+// v2.0.0.9 rc12: keeps a connection listed for as long as ServiceConnection runs on it
+class RPCConnectionScope
+{
+private:
+	AcceptedConnection* conn;
+
+public:
+	RPCConnectionScope(AcceptedConnection* connIn, AcceptedConnectionImpl<boost::asio::ip::tcp>* tcp_conn) : conn(connIn)
+	{
+		if (tcp_conn)
+		{
+			RPCConnectionAdd(conn, tcp_conn->sslStream.lowest_layer().native_handle(), tcp_conn->peer_address_to_string());
+		}
+	}
+
+	~RPCConnectionScope()
+	{
+		RPCConnectionRemove(conn);
+	}
+};
+
 // Forward declaration required for RPCListen
 template <typename Protocol>
 static void RPCAcceptHandler(boost::shared_ptr<boost::asio::basic_socket_acceptor<Protocol>> acceptor,
@@ -349,7 +539,12 @@ static void RPCAcceptHandler(boost::shared_ptr<boost::asio::basic_socket_accepto
 	}
 	else
 	{
-		ServiceConnection(conn);
+		{
+			// v2.0.0.9 rc12: listed while serviced; removed before the socket is closed below
+			RPCConnectionScope scope(conn, tcp_conn);
+			
+			ServiceConnection(conn);
+		}
 		
 		conn->close();
 		
@@ -448,7 +643,14 @@ void StartRPCThreads()
 		
 		if (boost::filesystem::exists(pathCertFile))
 		{
-			rpc_ssl_context->use_certificate_chain_file(pathCertFile.string());
+			// v2.0.0.9 rc12: an unreadable file is logged like a missing one, not thrown
+			boost::system::error_code ecCert;
+			rpc_ssl_context->use_certificate_chain_file(pathCertFile.string(), ecCert);
+
+			if (ecCert)
+			{
+				LogPrintf("ThreadRPCServer ERROR: could not load server certificate file %s: %s\n", pathCertFile.string(), ecCert.message());
+			}
 		}
 		else
 		{
@@ -464,7 +666,14 @@ void StartRPCThreads()
 		
 		if (boost::filesystem::exists(pathPKFile))
 		{
-			rpc_ssl_context->use_private_key_file(pathPKFile.string(), boost::asio::ssl::context::pem);
+			// v2.0.0.9 rc12: an unreadable file is logged like a missing one, not thrown
+			boost::system::error_code ecKey;
+			rpc_ssl_context->use_private_key_file(pathPKFile.string(), boost::asio::ssl::context::pem, ecKey);
+
+			if (ecKey)
+			{
+				LogPrintf("ThreadRPCServer ERROR: could not load server private key file %s: %s\n", pathPKFile.string(), ecKey.message());
+			}
 		}
 		else
 		{
@@ -580,6 +789,9 @@ void StartRPCThreads()
 	{
 		rpc_worker_group->create_thread(boost::bind(&ioContext::run, rpc_io_service));
 	}
+
+	// v2.0.0.9 rc12: request read timeout
+	rpc_watchdog_thread = new boost::thread(&RPCConnectionWatchdog);
 }
 
 void StopRPCThreads()
@@ -588,6 +800,10 @@ void StopRPCThreads()
 	{
 		return;
 	}
+
+	// v2.0.0.9 rc12: wake workers waiting for or reading a request, and refuse
+	// further reads, so join_all() below does not wait on an idle connection
+	RPCConnectionsShutdown(true);
 
 	deadlineTimers.clear();
 	rpc_io_service->stop();
@@ -599,6 +815,22 @@ void StopRPCThreads()
 
 	delete rpc_worker_group;
 	rpc_worker_group = NULL;
+
+	// v2.0.0.9 rc12: stop the timeout thread
+	if (rpc_watchdog_thread != NULL)
+	{
+		rpc_watchdog_thread->interrupt();
+		rpc_watchdog_thread->join();
+	}
+
+	delete rpc_watchdog_thread;
+	rpc_watchdog_thread = NULL;
+
+	{
+		boost::mutex::scoped_lock lock(cs_rpcConnections);
+
+		fRPCConnectionsStopping = false;
+	}
 
 	delete rpc_ssl_context;
 	rpc_ssl_context = NULL;
@@ -684,6 +916,12 @@ void ServiceConnection(AcceptedConnection *conn)
 		std::map<std::string, std::string> mapHeaders;
 		std::string strRequest, strMethod, strURI;
 
+		// v2.0.0.9 rc12: the read timeout runs from here until the request has been read
+		if (!RPCConnectionReadBegin(conn))
+		{
+			break;
+		}
+
 		// Read HTTP request line
 		if (!ReadHTTPRequestLine(conn->stream(), nProto, strMethod, strURI))
 		{
@@ -691,7 +929,22 @@ void ServiceConnection(AcceptedConnection *conn)
 		}
 		
 		// Read HTTP message headers and body
-		ReadHTTPMessage(conn->stream(), mapHeaders, strRequest, nProto, MAX_MESSAGE_SIZE);
+		int nReadStatus = ReadHTTPMessage(conn->stream(), mapHeaders, strRequest, nProto, MAX_MESSAGE_SIZE);
+
+		// v2.0.0.9 rc12: no timeout while the command runs or the reply is written.
+		// A request whose socket was shut down (timeout or stop) is not run.
+		if (!RPCConnectionReadEnd(conn))
+		{
+			break;
+		}
+
+		// v2.0.0.9 rc12: a header line or the header count is over the limit
+		if (nReadStatus == HTTP_BAD_REQUEST)
+		{
+			conn->stream() << HTTPReply(HTTP_BAD_REQUEST, "", false) << std::flush;
+			
+			break;
+		}
 
 		if (strURI != "/") {
 			conn->stream() << HTTPReply(HTTP_NOT_FOUND, "", false) << std::flush;
@@ -712,14 +965,11 @@ void ServiceConnection(AcceptedConnection *conn)
 			LogPrintf("ThreadRPCServer incorrect password attempt from %s\n", conn->peer_address_to_string());
 			
 			/**
-				Deter brute-forcing short passwords.
-				If this results in a DoS the user really
-				shouldn't have their RPC port exposed.
+				Deter brute-forcing passwords.
+				v2.0.0.9 rc12: on every failed attempt; was only when
+				rpcpassword was shorter than 20 characters.
 			*/
-			if (mapArgs["-rpcpassword"].size() < 20)
-			{
-				MilliSleep(250);
-			}
+			MilliSleep(250);
 			
 			conn->stream() << HTTPReply(HTTP_UNAUTHORIZED, "", false) << std::flush;
 			
