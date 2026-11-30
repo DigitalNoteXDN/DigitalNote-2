@@ -3310,9 +3310,9 @@ json_spirit::Value sendtostealthaddress(const json_spirit::Array& params, bool f
 
 	if (!sxAddr.SetEncoded(sEncoded))
 	{
-		result.push_back(json_spirit::Pair("result", "Invalid DigitalNote stealth address."));
-		
-		return result;
+		// v2.0.0.9 rc12: an RPC error, as sendtoaddress gives for a bad address
+		// (this returned a normal result object, which reads as success)
+		throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid DigitalNote stealth address.");
 	}
 
 	CWalletTx wtx;
