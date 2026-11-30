@@ -1437,6 +1437,15 @@ bool CWallet::ChangeWalletPassphrase(const SecureString& strOldWalletPassphrase,
 
 	{
 		LOCK(cs_wallet);
+
+		// v2.0.0.9 rc12: keep the key of an unlocked wallet, so a wrong old
+		// passphrase leaves the wallet unlocked as it was
+		CKeyingMaterial vMasterKeyBefore;
+		if (!fWasLocked)
+		{
+			vMasterKeyBefore = CCryptoKeyStore::vMasterKey;
+		}
+
 		Lock();
 
 		CCrypter crypter;
@@ -1515,6 +1524,15 @@ bool CWallet::ChangeWalletPassphrase(const SecureString& strOldWalletPassphrase,
 				
 				return true;
 			}
+		}
+
+		// No master key matched the old passphrase: unlock again with the
+		// kept key, in the same mode as before
+		if (!fWasLocked
+			&& CCryptoKeyStore::Unlock(vMasterKeyBefore)
+			&& UnlockStealthAddresses(vMasterKeyBefore))
+		{
+			fWalletUnlockStakingOnly = fWasStakingOnly;
 		}
 	}
 

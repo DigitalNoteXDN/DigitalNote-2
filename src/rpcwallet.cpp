@@ -2579,6 +2579,13 @@ static void LockWallet(CWallet* pWallet)
 	// as the RPC dispatcher, walletpassphrase and walletlock
 	LOCK2(pWallet->cs_wallet, cs_nWalletUnlockTime);
 
+	// Already locked by walletlock (or a failed unlock) since this timer was
+	// set: leave a later unlock alone
+	if (nWalletUnlockTime == 0)
+	{
+		return;
+	}
+
 	nWalletUnlockTime = 0;
 	pWallet->Lock();
 }
