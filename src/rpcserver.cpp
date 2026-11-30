@@ -29,6 +29,7 @@
 #include "boost_ioservices.h"
 #include "boost_placeholders.h"
 #include "jsonrequest.h"
+#include "main_extern.h"
 
 #ifdef ENABLE_WALLET
 #include "cwallet.h"
@@ -596,6 +597,12 @@ void StartRPCThreads()
 			strWhatAmI = strprintf(ui_translate("To use the %s option"), "\"-daemon\"");
 		}
 		
+		// v2.0.0.9 rc12: the suggested password is never written to debug.log.  The
+		// GUI shows this message only in a dialog.  DigitalNoted logs its message
+		// boxes, so there the message leaves the password out and it is printed
+		// to the console (stderr) only.
+		const std::string strSuggested = EncodeBase58(&rand_pwd[0],&rand_pwd[0]+32);
+
 		uiInterface.ThreadSafeMessageBox(
 			strprintf(
 				ui_translate(
@@ -612,11 +619,16 @@ void StartRPCThreads()
 				),
 				strWhatAmI,
 				GetConfigFile().string(),
-				EncodeBase58(&rand_pwd[0],&rand_pwd[0]+32)
+				fHaveGUI ? strSuggested : std::string("(printed below on the console; not written to debug.log)")
 			),
 			"",
 			CClientUIInterface::MSG_ERROR
 		);
+
+		if (!fHaveGUI)
+		{
+			fprintf(stderr, "Suggested: rpcpassword=%s\n", strSuggested.c_str());
+		}
 		
 		StartShutdown();
 		
