@@ -289,7 +289,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 			{
 				found = true;
 				std::string errorMessage;
-				bool result = activeMasternode.StopMasterNode(mne.getIp(), mne.getPrivKey(), errorMessage);
+				bool result = activeMasternode.StopMasterNode(mne.getIp(), mne.getPrivKey(), mne.getTxHash(), mne.getOutputIndex(), errorMessage);	// v2.0.0.9 rc12: this alias's collateral, as the Masternodes page (PB-13)
 
 				statusObj.push_back(json_spirit::Pair("result", result ? "successful" : "failed"));
 				
@@ -346,7 +346,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 			total++;
 
 			std::string errorMessage;
-			bool result = activeMasternode.StopMasterNode(mne.getIp(), mne.getPrivKey(), errorMessage);
+			bool result = activeMasternode.StopMasterNode(mne.getIp(), mne.getPrivKey(), mne.getTxHash(), mne.getOutputIndex(), errorMessage);	// v2.0.0.9 rc12: this alias's collateral, as the Masternodes page (PB-13)
 
 			json_spirit::Object statusObj;
 			statusObj.push_back(json_spirit::Pair("alias", mne.getAlias()));
