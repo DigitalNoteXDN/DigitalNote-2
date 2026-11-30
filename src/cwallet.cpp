@@ -3487,6 +3487,22 @@ CAmount CWallet::GetImmatureWatchOnlyBalance() const
 	return nTotal;
 }
 
+// v2.0.0.9 rc12: a plaintext narration output, OP_RETURN <"np" + text> (or the
+// old OP_RETURN "np" ... form).  A narration belongs to the output before it.
+static bool IsNarrationOutput(const CTxOut& txout)
+{
+	CScript::const_iterator pc = txout.scriptPubKey.begin();
+	opcodetype opcode;
+	std::vector<unsigned char> vch;
+
+	if (!txout.scriptPubKey.GetOp(pc, opcode) || opcode != OP_RETURN)
+	{
+		return false;
+	}
+
+	return txout.scriptPubKey.GetOp(pc, opcode, vch) && vch.size() >= 2 && vch[0] == 'n' && vch[1] == 'p';
+}
+
 bool CWallet::CreateTransaction(const std::vector<std::pair<CScript, int64_t> >& vecSend, CWalletTx& wtxNew, CReserveKey& reservekey,
 		int64_t& nFeeRet, int32_t& nChangePos, std::string& strFailReason, const CCoinControl* coinControl,
 		AvailableCoinsType coin_type, bool useIX)
@@ -3671,6 +3687,14 @@ bool CWallet::CreateTransaction(const std::vector<std::pair<CScript, int64_t> >&
 					{
 						// Insert change txn at random position:
 						std::vector<CTxOut>::iterator position = wtxNew.vout.begin()+GetRandInt(wtxNew.vout.size()+1);
+
+						// v2.0.0.9 rc12: never directly in front of a narration output (it
+						// belongs to the output before it); the change goes after it instead
+						while (position != wtxNew.vout.end() && IsNarrationOutput(*position))
+						{
+							++position;
+						}
+
 						wtxNew.vout.insert(position, newTxOut);
 					}
 				}
@@ -3772,7 +3796,8 @@ bool CWallet::CreateTransaction(CScript scriptPubKey, int64_t nValue, std::strin
 		vecSend.push_back(std::make_pair(scriptN, 0));
 	}
 
-	// -- CreateTransaction won't place change between value and narr output.
+	// -- CreateTransaction won't place change between value and narr output
+	//    (v2.0.0.9 rc12: enforced there; before, 1 send in 3 had it there).
 	//    narration output will be for preceding output
 
 	int nChangePos;
