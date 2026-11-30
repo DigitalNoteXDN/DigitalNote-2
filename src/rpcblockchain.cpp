@@ -16,6 +16,7 @@
 #include "rpcprotocol.h"
 #include "rpcrawtransaction.h"
 #include "serialize.h"
+#include "thread.h"
 
 double GetDifficulty(const CBlockIndex* blockindex)
 {
@@ -59,10 +60,31 @@ double GetPoWMHashPS()
 	}
 
 	int nPoWInterval = 72;
-	int64_t nTargetSpacingWorkMin = 30, nTargetSpacingWork = 30;
+	int64_t nTargetSpacingWorkMin = 30;
 
-	CBlockIndex* pindex = pindexGenesisBlock;
-	CBlockIndex* pindexPrevWork = pindexGenesisBlock;
+	// v2.0.0.9 rc12: the moving average below was recomputed from the genesis
+	// block on every call.  Its state is now kept between calls and carried on
+	// from the last block it covered, in the same order, so the result is the
+	// same.  If that block has left the main chain (a reorganisation), it starts
+	// again from the genesis block.  Read under cs_main.
+	static CBlockIndex* pindexLastDone = NULL;
+	static CBlockIndex* pindexPrevWork = NULL;
+	static int64_t nTargetSpacingWork = 30;
+
+	LOCK(cs_main);
+
+	CBlockIndex* pindex;
+
+	if (pindexLastDone != NULL && pindexLastDone->IsInMainChain())
+	{
+		pindex = pindexLastDone->pnext;
+	}
+	else
+	{
+		pindex = pindexGenesisBlock;
+		pindexPrevWork = pindexGenesisBlock;
+		nTargetSpacingWork = 30;
+	}
 
 	while (pindex)
 	{
@@ -74,6 +96,7 @@ double GetPoWMHashPS()
 			pindexPrevWork = pindex;
 		}
 
+		pindexLastDone = pindex;
 		pindex = pindex->pnext;
 	}
 

@@ -289,6 +289,11 @@ json_spirit::Value getmininginfo(const json_spirit::Array& params, bool fHelp)
 	// Define block rewards
 	int64_t nRewardPoW = (uint64_t)GetProofOfWorkReward(nBestHeight, 0);
 
+	// v2.0.0.9 rc12: the proof-of-stake reward for the next block, in satoshis
+	// like blockvalue-PoW.  blockvalue-PoS and stakeinterest printed the address
+	// of the getstakesubsidy function instead.
+	int64_t nRewardPoS = (pindexBest != NULL ? GetProofOfStakeReward(pindexBest, 0, 0) : 0);
+
 	json_spirit::Object obj, diff, weight;
 
 	obj.push_back(json_spirit::Pair("blocks", (int)nBestHeight));
@@ -300,7 +305,7 @@ json_spirit::Value getmininginfo(const json_spirit::Array& params, bool fHelp)
 	diff.push_back(json_spirit::Pair("search-interval", (int)nLastCoinStakeSearchInterval));
 
 	obj.push_back(json_spirit::Pair("difficulty", diff));
-	obj.push_back(json_spirit::Pair("blockvalue-PoS", (uint64_t)getstakesubsidy));
+	obj.push_back(json_spirit::Pair("blockvalue-PoS", nRewardPoS));
 	obj.push_back(json_spirit::Pair("blockvalue-PoW", nRewardPoW));
 	obj.push_back(json_spirit::Pair("netmhashps", GetPoWMHashPS()));
 	obj.push_back(json_spirit::Pair("netstakeweight", GetPoSKernelPS()));
@@ -312,7 +317,7 @@ json_spirit::Value getmininginfo(const json_spirit::Array& params, bool fHelp)
 	weight.push_back(json_spirit::Pair("combined", (uint64_t)nWeight));
 
 	obj.push_back(json_spirit::Pair("stakeweight", weight));
-	obj.push_back(json_spirit::Pair("stakeinterest", (uint64_t)getstakesubsidy));
+	obj.push_back(json_spirit::Pair("stakeinterest", nRewardPoS));
 	obj.push_back(json_spirit::Pair("testnet", TestNet()));
 
 	return obj;
