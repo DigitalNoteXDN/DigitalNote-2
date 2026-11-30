@@ -2949,8 +2949,17 @@ void CWallet::SyncTransaction(const CTransaction& tx, const CBlock* pblock, bool
 		
 		for(const CTxIn& txin : tx.vin)
 		{
-			CWalletTx &coin = mapWallet[txin.prevout.hash];
-			
+			// v2.0.0.9 rc12: only inputs this wallet holds.  mapWallet[] would add an
+			// empty entry for any other input, and MarkSpent on it then threw.
+			auto mi = mapWallet.find(txin.prevout.hash);
+
+			if (mi == mapWallet.end() || txin.prevout.n >= mi->second.vout.size())
+			{
+				continue;
+			}
+
+			CWalletTx &coin = mi->second;
+
 			coin.BindWallet(this);
 			coin.MarkSpent(txin.prevout.n);
 			coin.WriteToDisk();
