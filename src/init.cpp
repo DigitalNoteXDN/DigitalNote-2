@@ -33,6 +33,7 @@
 #include "ckey.h"
 #include "ui_translate.h"
 #include "main_const.h"
+#include "checkpoints.h"
 #include "chainparams.h"
 #include "cmasternodeconfig.h"
 #include "cmasternodeconfigentry.h"
@@ -359,7 +360,7 @@ std::string HelpMessage()
 	strUsage += "  -checklevel=<n>        " + ui_translate("How thorough the block verification is (0-7, default: 1)") + "\n";
 	strUsage += "  -loadblock=<file>      " + ui_translate("Imports blocks from external blk000?.dat file") + "\n";
 	strUsage += "  -maxorphanblocks=<n>   " + strprintf(ui_translate("Keep at most <n> unconnectable blocks in memory (default: %u)"), DEFAULT_MAX_ORPHAN_BLOCKS) + "\n";
-	strUsage += "  -backtoblock=<n>       " + ui_translate("Rollback local block chain to block height <n>") + "\n";
+	strUsage += "  -backtoblock=<n>       " + ui_translate("Rollback local block chain to block height <n> (command line only; mainnet: not below the last checkpoint, 1000000)") + "\n";
 	strUsage += "  -maxblockheight=<n>    " + ui_translate("Stop sync when block height reaches <n>") + "\n";
 
 	strUsage += "\n" + ui_translate("Block creation options:") + "\n";
@@ -1405,16 +1406,53 @@ bool AppInit2(boost::thread_group& threadGroup)
 		return false;
 	}
 
+	// v2.0.0.9 rc12: -backtoblock is honoured from the command line only
+	if (fConfBacktoblockIgnored)
+	{
+		InitWarning(ui_translate("Warning: backtoblock= in the configuration file is ignored. A rollback is a one-time action: use -backtoblock=<height> on the command line."));
+	}
+
 	if (mapArgs.count("-backtoblock"))
 	{
 		strRollbackToBlock = GetArg("-backtoblock", "");
-		
-		LogPrintf("Rolling blocks back...\n");
-		
+
+		// v2.0.0.9 rc12: a whole number, from the last hardened checkpoint (mainnet;
+		// no fork can split below it) or 1 (testnet, no checkpoints), and below the
+		// current height.  Anything else stops startup and changes nothing.
+		const int nFloor = std::max(1, Checkpoints::GetTotalBlocksEstimate());
+		const int nTip = (pindexBest != NULL ? pindexBest->nHeight : 0);
+
+		if (strRollbackToBlock.empty() || strRollbackToBlock.size() > 9 ||
+			strRollbackToBlock.find_first_not_of("0123456789") != std::string::npos)
+		{
+			return InitError(strprintf("-backtoblock must be a block height (a whole number) from %d to %d.", nFloor, nTip - 1));
+		}
+
+		nNewHeight = atoi(strRollbackToBlock.c_str());
+
+		if (nNewHeight < nFloor)
+		{
+			return InitError(strprintf("-backtoblock must be a block height from %d to %d (%d is below the last checkpoint).", nFloor, nTip - 1, nNewHeight));
+		}
+
+		if (nNewHeight >= nTip)
+		{
+			InitWarning(strprintf("-backtoblock=%d is not below the current height %d; nothing was rolled back.", nNewHeight, nTip));
+
+			strRollbackToBlock = "";
+		}
+		else
+		{
+			LogPrintf("Rolling blocks back from height %d to %d\n", nTip, nNewHeight);
+
+			if (nTip - nNewHeight > 5000)
+			{
+				LogPrintf("Rolling back %d blocks can take a long time; a fresh sync or a bootstrap may be faster.\n", nTip - nNewHeight);
+			}
+		}
+
 		if(!strRollbackToBlock.empty())
 		{
-			nNewHeight = GetArg("-backtoblock", 0);
-
 			CBlockIndex* pindex = pindexBest;
 			
 			while (pindex != NULL && pindex->nHeight > nNewHeight)
@@ -1438,10 +1476,6 @@ bool AppInit2(boost::thread_group& threadGroup)
 				block.ReadFromDisk(pindex);
 				block.SetBestChain(txdbAddr, pindex);
 			}
-		}
-		else
-		{
-			LogPrintf("Block %d not found\n", nNewHeight);
 		}
 	}
 	

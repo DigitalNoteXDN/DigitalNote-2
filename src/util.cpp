@@ -115,6 +115,7 @@ bool fDebug = false;
 bool fDebugSmsg = false;
 bool fNoSmsg = false;
 bool fConfNetworkLineIgnored = false;
+bool fConfBacktoblockIgnored = false;
 bool fPrintToConsole = false;
 bool fPrintToDebugLog = true;
 bool fDaemon = false;
@@ -1843,6 +1844,15 @@ void ReadConfigFile(std::map<std::string, std::string>& mapSettingsRet,
 		if (strKey == "-testnet" || strKey == "-notestnet" || strKey == "-regtest" || strKey == "-noregtest")
 		{
 			fConfNetworkLineIgnored = true;
+
+			continue;
+		}
+
+		// v2.0.0.9 rc12: -backtoblock is a one-time recovery action, honoured from the
+		// command line only; in a conf file it would roll back again on every start.
+		if (strKey == "-backtoblock" || strKey == "-nobacktoblock")
+		{
+			fConfBacktoblockIgnored = true;
 
 			continue;
 		}
