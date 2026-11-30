@@ -156,6 +156,7 @@ static const CRPCConvertParam vRPCConvertParams[] =
 	{ "listtransactions", 1 },
 	{ "listtransactions", 2 },
 	{ "listtransactions", 3 },
+	{ "gettransaction", 1 },	// v2.0.0.9 rc12: includeWatchonly (bool)
 	{ "listaccounts", 0 },
 	{ "listaccounts", 1 },
 	{ "walletpassphrase", 1 },
