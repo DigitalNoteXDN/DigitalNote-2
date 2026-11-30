@@ -214,6 +214,15 @@ json_spirit::Value getsubsidy(const json_spirit::Array& params, bool fHelp)
 		);
 	}
 
+	// v2.0.0.9 rc12: read the chain under cs_main, and only once a block exists
+	// after genesis (the reward is computed from the tip's parent)
+	LOCK(cs_main);
+
+	if (pindexBest == NULL || pindexBest->pprev == NULL)
+	{
+		throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "No blocks after the genesis block yet; wait for the node to sync.");
+	}
+
 	return (int64_t)GetProofOfStakeReward(pindexBest->pprev, 0, 0);
 }
 
@@ -240,6 +249,14 @@ json_spirit::Value getstakesubsidy(const json_spirit::Array& params, bool fHelp)
 	catch (std::exception &e)
 	{
 		throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "TX decode failed");
+	}
+
+	// v2.0.0.9 rc12: as getsubsidy
+	LOCK(cs_main);
+
+	if (pindexBest == NULL || pindexBest->pprev == NULL)
+	{
+		throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "No blocks after the genesis block yet; wait for the node to sync.");
 	}
 
 	uint64_t nCoinAge;
