@@ -165,7 +165,8 @@ json_spirit::Value addnode(const json_spirit::Array& params, bool fHelp)
 	if (strCommand == "onetry")
 	{
 		CAddress addr;
-		ConnectNode(addr, strNode.c_str());
+		// v2.0.0.9 rc12: as a normal outbound connection, freed when it closes
+		OpenNetworkConnection(addr, NULL, strNode.c_str());
 		
 		return json_spirit::Value::null;
 	}

@@ -101,16 +101,22 @@ void CActiveMasternode::ManageStatus()
 		LogPrintf("CActiveMasternode::ManageStatus() - Checking inbound connection to '%s'\n", service.ToString().c_str());
 
 
-		if(!ConnectNode((CAddress)service, service.ToString().c_str()))
+		CNode* pnodeProbe = ConnectNode((CAddress)service, service.ToString().c_str());
+
+		if(!pnodeProbe)
 		{
 			notCapableReason = "Could not connect to " + service.ToString() + ". Check the masternode's port is open and reachable from the internet.";
 			status = MASTERNODE_NOT_CAPABLE;
-			
+
 			LogPrintf("CActiveMasternode::ManageStatus() - not capable: %s\n", notCapableReason.c_str());
-			
+
 			return;
 		}
-		
+
+		// v2.0.0.9 rc12: the probe only checks that the connection opens; drop
+		// ConnectNode's reference so the connection is closed and freed
+		pnodeProbe->Release();
+
 		if(pwalletMain->IsLocked())
 		{
 			notCapableReason = "Wallet is locked. Unlock the wallet to start the masternode.";
