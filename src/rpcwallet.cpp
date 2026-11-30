@@ -2423,16 +2423,29 @@ json_spirit::Value gettransaction(const json_spirit::Array& params, bool fHelp)
 
 		TxToJSON(wtx, 0, entry);
 
-		int64_t nCredit = wtx.GetCredit(filter);
-		int64_t nDebit = wtx.GetDebit(filter);
-		int64_t nNet = nCredit - nDebit;
-		int64_t nFee = (wtx.IsFromMe(filter) ? wtx.GetValueOut() - nDebit : 0);
-
-		entry.push_back(json_spirit::Pair("amount", ValueFromAmount(nNet - nFee)));
-		
-		if (wtx.IsFromMe(filter))
+		if (wtx.IsCoinStake())
 		{
-			entry.push_back(json_spirit::Pair("fee", ValueFromAmount(nFee)));
+			// v2.0.0.9 rc12: a coinstake's amount is this wallet's net (its own
+			// outputs minus its own inputs), the same figure listtransactions
+			// reports (W-1): CWallet::GetCredit has no maturity gate, and the
+			// masternode and devops outputs belong to others.  A coinstake pays
+			// no fee, so none is shown.
+			entry.push_back(json_spirit::Pair("amount",
+				ValueFromAmount(pwalletMain->GetCredit(wtx, filter) - wtx.GetDebit(filter))));
+		}
+		else
+		{
+			int64_t nCredit = wtx.GetCredit(filter);
+			int64_t nDebit = wtx.GetDebit(filter);
+			int64_t nNet = nCredit - nDebit;
+			int64_t nFee = (wtx.IsFromMe(filter) ? wtx.GetValueOut() - nDebit : 0);
+
+			entry.push_back(json_spirit::Pair("amount", ValueFromAmount(nNet - nFee)));
+
+			if (wtx.IsFromMe(filter))
+			{
+				entry.push_back(json_spirit::Pair("fee", ValueFromAmount(nFee)));
+			}
 		}
 		
 		WalletTxToJSON(wtx, entry);
