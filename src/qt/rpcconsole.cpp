@@ -572,6 +572,44 @@ void RPCConsole::setMasternodeCount(const QString &strMasternodes)
     ui->masternodeCount->setText(strMasternodes);
 }
 
+// v2.0.0.9 rc12: commands whose arguments carry a passphrase or a private key.
+// The console echoes them as "name(...)" and keeps them out of the up-arrow
+// history; they run unchanged.  For masternode, only start* and stop* (which
+// take the wallet passphrase).
+static bool ConsoleCommandHasSecret(const QString &cmd, QString &strShownOut)
+{
+    static const QStringList listSecret = QStringList()
+        << "walletpassphrase" << "walletpassphrasechange" << "encryptwallet"
+        << "getrecoveryphrase" << "importprivkey" << "importstealthaddress"
+        << "signrawtransaction";
+
+    const QStringList words = cmd.simplified().split(' ', Qt::SkipEmptyParts);
+
+    if (words.isEmpty())
+        return false;
+
+    const QString strName = words.at(0).toLower();
+
+    if (listSecret.contains(strName))
+    {
+        strShownOut = words.at(0) + "(...)";
+        return true;
+    }
+
+    if (strName == "masternode" && words.size() > 1)
+    {
+        const QString strSub = words.at(1).toLower();
+
+        if (strSub.startsWith("start") || strSub.startsWith("stop"))
+        {
+            strShownOut = words.at(0) + " " + words.at(1) + "(...)";
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void RPCConsole::on_lineEdit_returnPressed()
 {
     QString cmd = ui->lineEdit->text();
@@ -582,16 +620,25 @@ void RPCConsole::on_lineEdit_returnPressed()
     // stayed "in flight" and locked up.
     if(!cmd.trimmed().isEmpty())
     {
-        message(CMD_REQUEST, cmd);
+        // v2.0.0.9 rc12: no passphrase or private key in the echo or the history
+        QString strShown;
+        const bool fSecret = ConsoleCommandHasSecret(cmd, strShown);
+
+        message(CMD_REQUEST, fSecret ? strShown : cmd);
         setCommandInFlight(true);
         emit cmdRequest(cmd);
-        // Remove command, if already in history
-        history.removeOne(cmd);
-        // Append command to history
-        history.append(cmd);
-        // Enforce maximum history size
-        while(history.size() > CONSOLE_HISTORY)
-            history.removeFirst();
+
+        if (!fSecret)
+        {
+            // Remove command, if already in history
+            history.removeOne(cmd);
+            // Append command to history
+            history.append(cmd);
+            // Enforce maximum history size
+            while(history.size() > CONSOLE_HISTORY)
+                history.removeFirst();
+        }
+
         // Set pointer to end of history
         historyPtr = history.size();
         // Scroll console view to end
