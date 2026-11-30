@@ -371,8 +371,10 @@ json_spirit::Value listdebugcategories(const json_spirit::Array& params, bool fH
 		"lock",
 		"masternode",
 		"mempool",
+		"MINEOUT",	// v2.0.0.9 rc12: used by GetProofOfWorkReward / GetProofOfStakeReward
 		"mnengine",
 		"net",
+		"qt",	// v2.0.0.9 rc12: DigitalNote-qt's own debug messages
 		"rand",
 		"retarget",
 		"rpc",

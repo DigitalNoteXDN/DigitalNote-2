@@ -304,7 +304,7 @@ std::string HelpMessage()
 	}
 	
 #if !defined(WIN32)
-	if (fHaveGUI)
+	if (!fHaveGUI)	// v2.0.0.9 rc12: DigitalNoted's option (DigitalNote-qt ignores it)
 	{
 		strUsage += "  -daemon                " + ui_translate("Run in the background as a daemon and accept commands") + "\n";
 	}
@@ -318,7 +318,7 @@ std::string HelpMessage()
 	strUsage +=                               ui_translate("<category> can be:");
 	strUsage +=                                 " addrman, alert, db, lock, rand, rpc, selectcoins, mempool, net,"; // Don't translate these and qt below
 	strUsage +=                                 " coinage, coinstake, creation, stakemodifier,";
-	strUsage +=                                 " masternode, mnengine, instantx, smsg, webwallet, retarget, init, checkblock";
+	strUsage +=                                 " masternode, mnengine, instantx, smsg, webwallet, retarget, init, checkblock, MINEOUT";
 
 	if (fHaveGUI)
 	{
@@ -390,7 +390,7 @@ std::string HelpMessage()
 		"  -nosmsg                                  " + ui_translate("Disable secure messaging.") + "\n" +
 		"  -debugsmsg                               " + ui_translate("Log extra debug messages.") + "\n" +
 		"  -smsgscanchain                           " + ui_translate("Scan the block chain for public key addresses on startup.") + "\n";
-	strUsage += "  -stakethreshold=<n> " + ui_translate("This will set the output size of your stakes to never be below this number (default: 100)") + "\n";
+	strUsage += "  -stakethreshold=<n> " + ui_translate("This will set the output size of your stakes to never be below this number (default: 1000)") + "\n";
 	strUsage += "  -liveforktoggle=<n> " + ui_translate("No effect (retained for compatibility; a non-zero value below the current block height still stops startup)") + "\n";
 	strUsage += "  -webwallet=<0|1> " + ui_translate("Start an UNAUTHENTICATED WebSocket push server on all IPv4 interfaces, port 7778, that sends secure-message (SMSG) contents to any client, and switch to web-wallet account mapping (default: 0)") + "\n";
 
