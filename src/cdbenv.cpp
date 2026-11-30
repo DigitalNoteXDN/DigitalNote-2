@@ -216,7 +216,8 @@ bool CDBEnv::Open(boost::filesystem::path pathEnv_)
 		nEnvFlags |= DB_PRIVATE;
 	}
 
-	int nDbCache = GetArg("-dbcache", 100);
+	// v2.0.0.9 rc12: -dbcache within 4..16384 MB, as the block database
+	int nDbCache = (int)std::max((int64_t)4, std::min((int64_t)16384, GetArg("-dbcache", 100)));
 
 	dbenv.set_lg_dir(pathLogDir.string().c_str());
 	dbenv.set_cachesize(nDbCache / 1024, (nDbCache % 1024) * 1048576, 1);

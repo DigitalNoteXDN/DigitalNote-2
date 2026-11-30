@@ -31,9 +31,17 @@ leveldb::DB *txdb; // global pointer for LevelDB object instance
 static leveldb::Options GetOptions()
 {
 	leveldb::Options options;
-	int nCacheSizeMB = GetArg("-dbcache", 100);
+	// v2.0.0.9 rc12: -dbcache within 4..16384 MB, and the byte count in 64 bits
+	// (an int overflowed from 2048 MB up)
+	const int64_t nCacheArgMB = GetArg("-dbcache", 100);
+	const int64_t nCacheSizeMB = std::max((int64_t)4, std::min((int64_t)16384, nCacheArgMB));
 
-	options.block_cache = leveldb::NewLRUCache(nCacheSizeMB * 1048576);
+	if (nCacheSizeMB != nCacheArgMB)
+	{
+		LogPrintf("-dbcache=%d is outside 4..16384 MB; using %d\n", nCacheArgMB, nCacheSizeMB);
+	}
+
+	options.block_cache = leveldb::NewLRUCache((size_t)nCacheSizeMB * 1048576);
 	options.filter_policy = leveldb::NewBloomFilterPolicy(10);
 
 	return options;
