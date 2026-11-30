@@ -11,6 +11,7 @@
 #include "ckey.h"
 #include "cdigitalnotesecret.h"
 #include "cwallet.h"
+#include "wallet.h"
 #include "init.h"
 #include <openssl/crypto.h>
 
@@ -60,6 +61,10 @@ json_spirit::Value getrecoveryphrase(const json_spirit::Array& params, bool fHel
 		throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED,
 			"Error: Wallet is locked. "
 			"Please unlock with walletpassphrase before calling getrecoveryphrase.");
+
+	// v2.0.0.9 rc12: key export stays disabled under a staking-only unlock (as dumpprivkey)
+	if (fWalletUnlockStakingOnly)
+		throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Error: Wallet is unlocked for staking only.");
 
 	// Validate passphrase
 	SecureString strPassphrase;
