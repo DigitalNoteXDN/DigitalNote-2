@@ -90,8 +90,9 @@ bool AppInit(int argc, char* argv[])
 		if (!boost::filesystem::is_directory(GetDataDir(false)))
 		{
 			fprintf(stderr, "Error: Specified directory does not exist\n");
-			
-			Shutdown();
+
+			// v2.0.0.9 rc12: stop here, as DigitalNote-qt does (nothing is written)
+			return false;
 		}
 		
 		// v2.0.0.8 testnet-conf-generator: generate a default conf in the
