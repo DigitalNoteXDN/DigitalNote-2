@@ -101,6 +101,39 @@ void SendMoney(const CTxDestination &address, CAmount nValue, CWalletTx& wtxNew,
 	}
 }
 
+// v2.0.0.9 rc12: masternode start*/stop* unlock a locked wallet with the given
+// passphrase.  This relocks it when the command returns, by any path, and only
+// if the command itself unlocked it; a wallet that was already unlocked (fully
+// or for staking only) is left as it was.
+class CMasternodeRpcUnlock
+{
+private:
+	bool fUnlocked;
+
+public:
+	CMasternodeRpcUnlock() : fUnlocked(false) {}
+
+	bool Unlock(const SecureString& strWalletPass)
+	{
+		if (!pwalletMain->Unlock(strWalletPass))
+		{
+			return false;
+		}
+
+		fUnlocked = true;
+
+		return true;
+	}
+
+	~CMasternodeRpcUnlock()
+	{
+		if (fUnlocked)
+		{
+			pwalletMain->Lock();
+		}
+	}
+};
+
 json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 {
 	std::string strCommand;
@@ -167,6 +200,8 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 		);
 	}
 
+	CMasternodeRpcUnlock unlockGuard; // v2.0.0.9 rc12: see the class above
+
 	if (strCommand == "stop")
 	{
 		if(!fMasterNode)
@@ -188,7 +223,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 				throw std::runtime_error("Your wallet is locked, passphrase is required\n");
 			}
 
-			if(!pwalletMain->Unlock(strWalletPass))
+			if(!unlockGuard.Unlock(strWalletPass))
 			{
 				return "incorrect passphrase";
 			}
@@ -200,7 +235,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 			return "stop failed: " + errorMessage;
 		}
 		
-		pwalletMain->Lock();
+		// v2.0.0.9 rc12: relocked by unlockGuard when this returns
 		
 		switch(activeMasternode.status)
 		{
@@ -237,7 +272,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 				throw std::runtime_error("Your wallet is locked, passphrase is required\n");
 			}
 
-			if(!pwalletMain->Unlock(strWalletPass))
+			if(!unlockGuard.Unlock(strWalletPass))
 			{
 				return "incorrect passphrase";
 			}
@@ -273,7 +308,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 			statusObj.push_back(json_spirit::Pair("errorMessage", "could not find alias in config. Verify with list-conf."));
 		}
 
-		pwalletMain->Lock();
+		// v2.0.0.9 rc12: relocked by unlockGuard when this returns
 		
 		return statusObj;
 	}
@@ -294,7 +329,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 				throw std::runtime_error("Your wallet is locked, passphrase is required\n");
 			}
 
-			if(!pwalletMain->Unlock(strWalletPass))
+			if(!unlockGuard.Unlock(strWalletPass))
 			{
 				return "incorrect passphrase";
 			}
@@ -331,7 +366,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 			resultsObj.push_back(json_spirit::Pair("status", statusObj));
 		}
 		
-		pwalletMain->Lock();
+		// v2.0.0.9 rc12: relocked by unlockGuard when this returns
 
 		json_spirit::Object returnObj;
 		
@@ -401,7 +436,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 				throw std::runtime_error("Your wallet is locked, passphrase is required\n");
 			}
 
-			if(!pwalletMain->Unlock(strWalletPass))
+			if(!unlockGuard.Unlock(strWalletPass))
 			{
 				return "incorrect passphrase";
 			}
@@ -413,7 +448,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 			std::string errorMessage;
 			
 			activeMasternode.ManageStatus();
-			pwalletMain->Lock();
+			// v2.0.0.9 rc12: relocked by unlockGuard when this returns
 		}
 
 		switch(activeMasternode.status)
@@ -463,7 +498,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 				throw std::runtime_error("Your wallet is locked, passphrase is required\n");
 			}
 
-			if(!pwalletMain->Unlock(strWalletPass))
+			if(!unlockGuard.Unlock(strWalletPass))
 			{
 				return "incorrect passphrase";
 			}
@@ -502,7 +537,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 			statusObj.push_back(json_spirit::Pair("errorMessage", "could not find alias in config. Verify with list-conf."));
 		}
 
-		pwalletMain->Lock();
+		// v2.0.0.9 rc12: relocked by unlockGuard when this returns
 		
 		return statusObj;
 
@@ -526,7 +561,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 				);
 			}
 
-			if(!pwalletMain->Unlock(strWalletPass))
+			if(!unlockGuard.Unlock(strWalletPass))
 			{
 				return "incorrect passphrase";
 			}
@@ -569,7 +604,7 @@ json_spirit::Value masternode(const json_spirit::Array& params, bool fHelp)
 			resultsObj.push_back(json_spirit::Pair("status", statusObj));
 		}
 		
-		pwalletMain->Lock();
+		// v2.0.0.9 rc12: relocked by unlockGuard when this returns
 
 		json_spirit::Object returnObj;
 		returnObj.push_back(
