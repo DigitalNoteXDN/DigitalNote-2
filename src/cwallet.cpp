@@ -1695,7 +1695,19 @@ bool CWallet::VerifyPassphrase(const SecureString& strWalletPassphrase) const
 			if (mapCryptedKeys.empty())
 				return true; // No keys to verify against - trust the master key decrypt
 
-			const CryptedKeyMap::const_iterator mi = mapCryptedKeys.begin();
+			// v2.0.0.9 rc12: check against the first key that has a secret, as
+			// CCryptoKeyStore::Unlock does.  An empty secret is a stealth key
+			// received while locked (filled in at the next unlock).
+			CryptedKeyMap::const_iterator mi = mapCryptedKeys.begin();
+
+			while (mi != mapCryptedKeys.end() && mi->second.second.empty())
+			{
+				++mi;
+			}
+
+			if (mi == mapCryptedKeys.end())
+				return false; // only such keys: nothing to check the master key against
+
 			const CPubKey& vchPubKey = mi->second.first;
 			const std::vector<unsigned char>& vchCryptedSecret = mi->second.second;
 			CKeyingMaterial vchSecret;
@@ -2225,6 +2237,16 @@ bool CWallet::RotateMnemonicMasterKey(const SecureString& strCurrentPassword,
 		{
 			const CPubKey&                       pub        = mi.second.first;
 			const std::vector<unsigned char>&    cryptedOld = mi.second.second;
+
+			// v2.0.0.9 rc12: a stealth key received while locked has no secret yet;
+			// keep it as it is (UnlockStealthAddresses fills it in under the new key).
+			if (cryptedOld.empty())
+			{
+				newCryptedKeys[mi.first] = mi.second;
+				++keyIdx;
+
+				continue;
+			}
 
 			CKeyingMaterial vchSecret;
 			if (!DecryptSecret(vOldMasterKey, cryptedOld, pub.GetHash(), vchSecret))
