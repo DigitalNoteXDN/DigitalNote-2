@@ -103,7 +103,12 @@ void OptionsModel::Init()
 #else
         settings.setValue("fUseUPnP", false);
 #endif
-    if (!SoftSetBoolArg("-upnp", settings.value("fUseUPnP").toBool()))
+    // v2.0.0.9 rc12: with -proxy, or when not listening (-listen=0, or -connect
+    // without -listen), leave -upnp unset so AppInit2 turns UPnP off, the same
+    // as DigitalNoted. Setting it here first made those rules do nothing.
+    bool fConnectOnly = mapArgs.count("-connect") && mapMultiArgs["-connect"].size() > 0;
+    bool fArgsTurnUPnPOff = mapArgs.count("-proxy") || !GetBoolArg("-listen", !fConnectOnly);
+    if (!fArgsTurnUPnPOff && !SoftSetBoolArg("-upnp", settings.value("fUseUPnP").toBool()))
         addOverriddenOption("-upnp");
 
     // Display
