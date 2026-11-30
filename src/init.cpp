@@ -484,6 +484,13 @@ bool AppInit2(boost::thread_group& threadGroup)
 		return InitError("Invalid combination of -testnet and -regtest.");
 	}
 
+	// v2.0.0.9 rc12: ReadConfigFile ignores testnet= / regtest= lines (the network
+	// comes from the command line only, so the call above repeats the startup choice).
+	if (fConfNetworkLineIgnored)
+	{
+		InitWarning(ui_translate("Warning: testnet= / regtest= in the configuration file is ignored. Start with -testnet (or -regtest) to use that network."));
+	}
+
 	if (TestNet())
 	{
 		SoftSetBoolArg("-irc", true);

@@ -118,6 +118,7 @@ extern std::map<std::string, std::vector<std::string> > mapMultiArgs;
 extern bool fDebug;
 extern bool fDebugSmsg;
 extern bool fNoSmsg;
+extern bool fConfNetworkLineIgnored;	// v2.0.0.9 rc12: ReadConfigFile ignored a testnet=/regtest= line
 extern bool fPrintToConsole;
 extern bool fPrintToDebugLog;
 extern bool fDaemon;

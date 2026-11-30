@@ -114,6 +114,7 @@ std::map<std::string, std::vector<std::string> > mapMultiArgs;
 bool fDebug = false;
 bool fDebugSmsg = false;
 bool fNoSmsg = false;
+bool fConfNetworkLineIgnored = false;
 bool fPrintToConsole = false;
 bool fPrintToDebugLog = true;
 bool fDaemon = false;
@@ -1834,6 +1835,18 @@ void ReadConfigFile(std::map<std::string, std::string>& mapSettingsRet,
 	{
 		// Don't overwrite existing settings so command line settings override the conf file
 		std::string strKey = std::string("-") + it->string_key;
+
+		// v2.0.0.9 rc12: the network is chosen by the -testnet / -regtest command-line
+		// switch only.  These lines in a conf file are ignored, so every later
+		// GetBoolArg("-testnet") (AppInit2's SelectParamsFromCommandLine, the GUI's
+		// settings name, the pid file path) sees the command-line value.
+		if (strKey == "-testnet" || strKey == "-notestnet" || strKey == "-regtest" || strKey == "-noregtest")
+		{
+			fConfNetworkLineIgnored = true;
+
+			continue;
+		}
+
 		if (mapSettingsRet.count(strKey) == 0)
 		{
 			mapSettingsRet[strKey] = it->value[0];
