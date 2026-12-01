@@ -281,6 +281,7 @@ jobs:
             git log --pretty=format:"- %s (%h)" --no-merges -30 > /tmp/changelog.txt
           fi
           echo "Wrote $(wc -l < /tmp/changelog.txt) changelog entries to /tmp/changelog.txt"
+          echo "prev=$PREV_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Build release body
         id: body
@@ -293,6 +294,13 @@ jobs:
           BASE="${BASE%-beta*}"
           BASE="${BASE%-alpha*}"
           NOTES_FILE="docs/release-notes/${BASE}.md"
+          # v2.0.0.9 rc12: when docs/release-notes/<version>-summary.md exists,
+          # the release page shows that short summary and links to the full
+          # notes at this tag, plus a compare link instead of the commit list.
+          # Without a summary file the page is built as before.
+          SUMMARY_FILE="docs/release-notes/${BASE}-summary.md"
+          REPO_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          PREV_TAG="${{ steps.changelog.outputs.prev }}"
 
           if [ ! -f "$NOTES_FILE" ]; then
             echo "ERROR: $NOTES_FILE not found"
@@ -304,7 +312,13 @@ jobs:
           {
             echo "## DigitalNote XDN ${TAG}"
             echo
-            cat "$NOTES_FILE"
+            if [ -f "$SUMMARY_FILE" ]; then
+              cat "$SUMMARY_FILE"
+              echo
+              echo "**[Full release notes for ${BASE}](${REPO_URL}/blob/${TAG}/${NOTES_FILE})**"
+            else
+              cat "$NOTES_FILE"
+            fi
             echo
             echo "### Platform Downloads"
             echo
@@ -325,11 +339,15 @@ jobs:
             echo "See \`SHA256SUMS.txt\` attached below."
             echo
             echo "### Changes since last release"
-            # Use cat instead of inlining the changelog via expression
-            # substitution — commit messages contain unescaped parens,
-            # angle brackets, backticks, etc. which would break the shell
-            # parser if substituted as a literal string into the script.
-            cat /tmp/changelog.txt
+            if [ -f "$SUMMARY_FILE" ] && [ -n "$PREV_TAG" ]; then
+              echo "[Changes since ${PREV_TAG}](${REPO_URL}/compare/${PREV_TAG}...${TAG})"
+            else
+              # Use cat instead of inlining the changelog via expression
+              # substitution — commit messages contain unescaped parens,
+              # angle brackets, backticks, etc. which would break the shell
+              # parser if substituted as a literal string into the script.
+              cat /tmp/changelog.txt
+            fi
           } > /tmp/release-body.md
 
           echo "BODY_FILE=/tmp/release-body.md" >> $GITHUB_OUTPUT
@@ -402,8 +420,10 @@ jobs:
           draft: ${{ github.event_name != 'workflow_dispatch' || inputs.draft }}
           prerelease: ${{ contains(steps.tag.outputs.tag, 'rc') || contains(steps.tag.outputs.tag, 'beta') || contains(steps.tag.outputs.tag, 'alpha') }}
           # Body is built dynamically by the "Build release body" step which:
-          # - reads docs/release-notes/<version>.md (per-version content)
-          # - appends Platform Downloads table + SHA256 + commit changelog
+          # - reads docs/release-notes/<version>-summary.md plus a link to the
+          #   full notes, or docs/release-notes/<version>.md if there is no summary
+          # - appends Platform Downloads table + SHA256 + a compare link (with a
+          #   summary) or the commit changelog (without)
           # To customise per-release content, edit docs/release-notes/<ver>.md
           # — no changes to release.yml needed for routine version bumps.
           body_path: ${{ steps.body.outputs.BODY_FILE }}
