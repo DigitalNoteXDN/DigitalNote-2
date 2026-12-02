@@ -6321,6 +6321,19 @@ bool CWallet::SetAddressBookName(const CTxDestination& address, const std::strin
 		(fUpdated ? CT_UPDATED : CT_NEW)
 	);
 
+	// v2.0.0.9 rc13: a new address of this wallet joins the secure messaging
+	// receive list at once.  Before, only the addresses present when secure
+	// messaging started were scanned for incoming messages.  Only this wallet's
+	// own key addresses; "ao " (anon) labels are skipped, as in
+	// SMSG::AddWalletAddresses.
+	if (!fUpdated
+		&& boost::get<CKeyID>(&address) != NULL
+		&& (::IsMine(*this, address) & ISMINE_SPENDABLE) != 0
+		&& strName.compare(0, 3, "ao ") != 0)
+	{
+		DigitalNote::SMSG::WalletKeyChanged(CDigitalNoteAddress(address).ToString(), strName, CT_NEW);
+	}
+
 	if (!fFileBacked)
 	{
 		return false;

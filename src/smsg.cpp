@@ -2504,8 +2504,6 @@ int WalletKeyChanged(std::string sAddress, std::string sLabel, ChangeType mode)
 	
 	LogPrint("smsg", "DigitalNote::SMSG::WalletKeyChanged()\n");
 
-	// TODO: default recv and recvAnon
-
 	{
 		LOCK(DigitalNote::SMSG::ext_cs);
 
@@ -2513,6 +2511,26 @@ int WalletKeyChanged(std::string sAddress, std::string sLabel, ChangeType mode)
 		{
 			case CT_NEW:
 			{
+				// v2.0.0.9 rc13: called by CWallet::SetAddressBookName for each new
+				// address of this wallet.  An address already listed is left as it
+				// is; a new one gets the newAddressRecv / newAddressAnon options.
+				bool fListed = false;
+
+				for (std::vector<DigitalNote::SMSG::Address>::iterator it = DigitalNote::SMSG::ext_addresses.begin(); it != DigitalNote::SMSG::ext_addresses.end(); ++it)
+				{
+					if (it->sAddress == sAddress)
+					{
+						fListed = true;
+
+						break;
+					}
+				}
+
+				if (fListed)
+				{
+					break;
+				}
+
 				DigitalNote::SMSG::ext_addresses.push_back(
 					DigitalNote::SMSG::Address(
 						sAddress,
