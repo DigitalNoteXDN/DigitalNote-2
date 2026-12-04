@@ -19,7 +19,7 @@
 // v2.0.0.9 W-18 (2026-10-08): set FALSE again for release candidates.  It was
 // left true on rc1/rc2/rc3, which was simply inaccurate -- they are not
 // releases.  Set it back to true only for the build that is actually tagged.
-#define CLIENT_VERSION_IS_RELEASE  false
+#define CLIENT_VERSION_IS_RELEASE  true
 
 // v2.0.0.9 W-18: distinguishes release candidates from each other and from the
 // final build.
@@ -38,7 +38,7 @@
 // requires fixing the repository's tag state FIRST.
 //
 // Set to "" (empty) for the tagged release build.
-#define CLIENT_VERSION_CANDIDATE   "rc13-"
+#define CLIENT_VERSION_CANDIDATE   ""
 
 // Converts the parameter X to a string after macro replacement on X has been performed.
 // Don't merge these into one macro!
